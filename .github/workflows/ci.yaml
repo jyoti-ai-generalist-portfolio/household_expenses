@@ -47,5 +47,7 @@ jobs:
           version: latest
 
       - name: Link and push migrations to live DB
-      - run: supabase link --project-ref $SUPABASE_PROJECT_ID
-      - run: supabase db push --yes --remote
+        run: |
+          supabase link --project-ref $SUPABASE_PROJECT_ID
+          supabase db push --yes --remote
+      
