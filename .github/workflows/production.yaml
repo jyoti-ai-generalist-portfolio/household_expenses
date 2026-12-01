@@ -1,9 +1,5 @@
 name: Deploy Migrations to Production
-
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 jobs:
