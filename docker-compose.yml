@@ -1,0 +1,22 @@
+services:
+  web:
+    container_name: household_expenses_dev
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount your local project directory for live code updates
+      - .:/app
+      # Prevent local node_modules and .next from overwriting container builds
+      - /app/node_modules
+      - /app/.next
+    env_file:
+      # Automatically loads your Supabase URL and Anon Key
+      - .env.local
+    environment:
+      - NODE_ENV=development
+      # Enables file watching reliably inside WSL2/Docker mounts
+      - WATCHPACK_POLLING=true
+    restart: unless-stopped

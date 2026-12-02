@@ -23,3 +23,5 @@ Thumbs.db
 .github/workflows/production.yaml
 
 .github/workflows/staging.yaml
+
+config/household.config.json

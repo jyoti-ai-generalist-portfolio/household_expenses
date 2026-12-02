@@ -1,0 +1,25 @@
+# Use an official Node.js LTS Alpine image for a lightweight container
+FROM node:20-alpine
+
+# Set the working directory inside the container
+WORKDIR /app
+
+# Copy package files first to leverage Docker layer caching
+COPY package.json package-lock.json* yarn.lock* pnpm-lock.yaml* ./
+
+# Install dependencies based on the lockfile present
+RUN \
+  if [ -f yarn.lock ]; then yarn --frozen-lockfile; \
+  elif [ -f package-lock.json ]; then npm ci; \
+  elif [ -f pnpm-lock.yaml ]; then corepack enable pnpm && pnpm i --frozen-lockfile; \
+  else npm install; \
+  fi
+
+# Copy the rest of the application code
+COPY . .
+
+# Expose Next.js default development port
+EXPOSE 3000
+
+# Start the Next.js development server
+CMD ["npm", "run", "dev"]
