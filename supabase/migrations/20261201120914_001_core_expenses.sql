@@ -120,6 +120,72 @@ create or replace function household_expenses.seed_quick_add_templates(h uuid) r
    (h, 'Spotify',        'Subscriptions & Financial','OTT & Digital Subscriptions',        'spotify',                149, 'Jyoti - Gpay', 'Household / Common', 'General / Travel',  140),
    (h, 'Amma allowance', 'Family & Gifting',         'Amma Monthly Allowance',             null,                    null, 'Jyoti - Gpay', 'Amma',               'Bangalore/J402BMP', 150);
 $$;
+
+
+-- Below is for creating the settings table and seeding initial data. 
+
+-- 1. Create the settings table inside your custom schema
+CREATE TABLE IF NOT EXISTS household_expenses.app_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  currency JSONB NOT NULL DEFAULT '{"code": "INR", "symbol": "₹", "locale": "en-IN"}'::jsonb,
+  categories JSONB NOT NULL DEFAULT '{}'::jsonb,
+  properties JSONB NOT NULL DEFAULT '[]'::jsonb,
+  payment_modes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  family_members JSONB NOT NULL DEFAULT '[]'::jsonb,
+  defaults JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by UUID REFERENCES auth.users(id)
+);
+
+-- 2. Enable Row Level Security
+ALTER TABLE household_expenses.app_settings ENABLE ROW LEVEL SECURITY;
+
+-- 3. Allow authenticated users to read and update settings
+CREATE POLICY "Authenticated users can read settings"
+  ON household_expenses.app_settings
+  FOR SELECT
+  TO authenticated
+  USING (true);
+
+CREATE POLICY "Authenticated users can insert/update settings"
+  ON household_expenses.app_settings
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- 4. Grant permissions to Supabase API roles
+GRANT ALL ON TABLE household_expenses.app_settings TO anon, authenticated, service_role;
+
+-- 5. Seed initial data (id = 1)
+INSERT INTO household_expenses.app_settings (
+  id, currency, categories, properties, payment_modes, family_members, defaults
+) VALUES (
+  1,
+  '{"code": "INR", "symbol": "₹", "locale": "en-IN"}'::jsonb,
+  '{
+    "Housing & Utilities": ["Rent & Club Fees (BLR)", "Society Maintenance", "Property Tax", "Electricity", "Piped Gas", "Internet & Mobile", "Moving & Relocation", "Home Repairs & Appliances"],
+    "Domestic Help & Services": ["Regular Maid", "On-Demand Help (UC/Pronto)", "Dhobi & Dry Cleaning", "Car Cleaner", "Newspaper"],
+    "Groceries & Daily Needs": ["Supermarket & Kirana", "Quick Commerce (Instamart/Blinkit)", "Milk & Dairy"],
+    "Food & Dining Out": ["Dining Out & Cafes", "Food Delivery", "Movies & Outings"],
+    "Health & Medical": ["Doctor Consultations & Physio", "Diagnostics & Lab Tests", "Medicines & Pharmacy", "Dental & Optical"],
+    "Personal Care & Grooming": ["Salon, Haircut & Waxing", "Skincare & Cosmetics"],
+    "Shopping & Lifestyle": ["Apparel & Footwear", "Electronics & Gadgets", "Home Decor & Furnishings"],
+    "Transport & Vehicle": ["Local Commute (Auto/Cab/Metro)", "Fuel & FASTag", "Car Maintenance & Repairs"],
+    "Travel & Outstation": ["Intercity Work/Family Travel", "Vacations & Leisure"],
+    "Family & Gifting": ["Amma Monthly Allowance", "Gifts & Festivals", "Temple & Charitable Donations"],
+    "Subscriptions & Financial": ["OTT & Digital Subscriptions", "Appliance Rentals (Furlenco)", "Fitness & Wellness EMIs", "Bank Charges, Locker & CA Fees"],
+    "Wealth & Protection": ["Life & Health Insurance", "Long-Term Investments (PPF/ULIP)", "Active Trading Capital", "Vehicle Insurance"]
+  }'::jsonb,
+  '["Pune/S13", "Pune/P18", "Mumbai/602Seawoods", "Mumbai/202BalajiAanchal", "Bangalore/J402BMP", "General / Travel"]'::jsonb,
+  '["Jyoti - Gpay", "Rishi - Gpay", "Jyoti CC (Axis 7887)", "Jyoti ICICI CC", "Rishi CC", "Bank Transfer / NEFT", "Amazon Pay Wallet", "Cash"]'::jsonb,
+  '["Household / Common", "Jyoti", "Rishi", "Janu", "Amma", "Appa"]'::jsonb,
+  '{"payment_mode": "Jyoti - Gpay", "paid_for": "Household / Common", "property_location": "Bangalore/J402BMP"}'::jsonb
+)
+ON CONFLICT (id) DO NOTHING;
+
+
+
 -- ───────── One-time setup (run in the Supabase SQL editor; emails must be lowercase) ─────────
 -- with h as (select gen_random_uuid() as id)
 -- insert into household_expenses.authorized_members (household_id, email, display_name, role)
