@@ -1,3 +1,4 @@
+//app/api/v1/expenses/route.js
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/authGuard';
 import { validateExpense } from '@/lib/validateExpense';
@@ -41,7 +42,14 @@ export async function POST(request) {
 
   const body = await request.json().catch(() => null);
   if (!body) return NextResponse.json({ error: 'Send a JSON body.' }, { status: 400 });
-  const { ok, errors, value } = validateExpense(body);
+
+  const { data: settings } = await supabase
+    .from('app_settings')
+    .select('categories, properties, payment_modes, family_members')
+    .eq('id', 1)
+    .maybeSingle();
+
+  const { ok, errors, value } = validateExpense(body, settings || {});
   if (!ok) return NextResponse.json({ error: 'Fix the highlighted fields.', fields: errors }, { status: 422 });
 
   const { data, error } = await supabase

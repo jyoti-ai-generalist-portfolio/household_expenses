@@ -1,4 +1,5 @@
 'use client';
+import { useSettings } from '@/components/SettingsProvider';
 
 import { useEffect, useState } from 'react';
 import { LogOut, Plus, Save, X } from 'lucide-react';
@@ -103,6 +104,7 @@ function TagListEditor({ title, items = [], placeholder, onAdd, onRemove }) {
 }
 
 export default function AccountPage() {
+  const { refreshSettings } = useSettings();
   const session = useSession();
 
   const [settings, setSettings] = useState(null);
@@ -164,6 +166,7 @@ export default function AccountPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
       });
+    
 
       const result = await response.json();
 

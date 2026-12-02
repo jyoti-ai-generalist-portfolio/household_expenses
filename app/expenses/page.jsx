@@ -1,7 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
-import { CATEGORY_NAMES, formatINR } from '@/lib/masterData';
+//import { CATEGORY_NAMES, formatINR } from '@/lib/masterData';
+import { formatINR } from '@/lib/masterData';
+import { useSettings } from '@/components/SettingsProvider';
+
 import { Alert, Button, Card, Input, Modal, Select } from '@/components/ui';
 import PageHeader from '@/components/PageHeader';
 import ExpenseForm from '@/components/ExpenseForm';
@@ -16,6 +19,7 @@ const api = async (url, opts) => {
 };
 
 export default function ExpensesPage() {
+  const { categoryNames } = useSettings();
   const [expenses, setExpenses] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -100,7 +104,10 @@ export default function ExpensesPage() {
               <Search size={18} aria-hidden="true" />
               <Input type="search" aria-label="Search merchant or notes" placeholder="Search merchant or notes" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            <Select aria-label="Filter by category" value={cat} onChange={(e) => setCat(e.target.value)} options={CATEGORY_NAMES} placeholder="All categories" />
+            <Select aria-label="Filter by category" value={cat} 
+              onChange={(e) => setCat(e.target.value)} 
+              options={categoryNames}
+              placeholder="All categories" />
           </div>
           {loadErr && <Alert tone="error">{loadErr}</Alert>}
           <ExpenseList expenses={expenses} loading={loading} onEdit={setEditing} onDelete={setDeleting} />

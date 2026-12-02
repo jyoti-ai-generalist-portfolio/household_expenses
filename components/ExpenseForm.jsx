@@ -1,7 +1,7 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
-import { CATEGORY_NAMES, PAYMENT_MODES, FAMILY_MEMBERS, PROPERTIES, DEFAULTS, getSubCategories } from '@/lib/masterData';
+import { useSettings } from '@/components/SettingsProvider';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui';
 
 export const todayLocal = () => {
@@ -9,17 +9,46 @@ export const todayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-const blank = () => ({ expense_date: todayLocal(), amount_inr: '', category: '', sub_category: '', merchant: '', notes: '', ...DEFAULTS });
+const makeBlank = (defaults) => ({
+  expense_date: todayLocal(),
+  amount_inr: '',
+  category: '',
+  sub_category: '',
+  merchant: '',
+  notes: '',
+  payment_mode: defaults?.payment_mode || '',
+  paid_for: defaults?.paid_for || '',
+  property_location: defaults?.property_location || '',
+});
 
-// onSubmit(values) -> Promise<{ ok: boolean, fields?: Record<string,string>, error?: string }>
 export default function ExpenseForm({ initial, onSubmit, submitLabel = 'Save expense', idPrefix = 'exp', stickyBar = true }) {
-  const [v, setV] = useState(() => (initial ? { ...blank(), ...initial, amount_inr: String(initial.amount_inr ?? ''), merchant: initial.merchant ?? '', notes: initial.notes ?? '' } : blank()));
+  const { categories, categoryNames, payment_modes, properties, family_members, defaults } = useSettings();
+
+  const [v, setV] = useState(() =>
+    initial
+      ? { ...makeBlank(defaults), ...initial, amount_inr: String(initial.amount_inr ?? ''), merchant: initial.merchant ?? '', notes: initial.notes ?? '' }
+      : makeBlank(defaults)
+  );
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(Boolean(initial?.notes));
+  const [touched, setTouched] = useState(false);
+
+  // Sync live defaults from Supabase once loaded if the user hasn't edited a new form yet
+  useEffect(() => {
+    if (!initial && !touched && defaults) {
+      setV((s) => ({
+        ...s,
+        payment_mode: defaults.payment_mode || s.payment_mode,
+        paid_for: defaults.paid_for || s.paid_for,
+        property_location: defaults.property_location || s.property_location,
+      }));
+    }
+  }, [defaults, initial, touched]);
 
   const set = (k) => (e) => {
     const val = e.target.value;
+    setTouched(true);
     setV((s) => (k === 'category' ? { ...s, category: val, sub_category: '' } : { ...s, [k]: val }));
     setErrors((s) => ({ ...s, [k]: undefined }));
   };
@@ -31,11 +60,22 @@ export default function ExpenseForm({ initial, onSubmit, submitLabel = 'Save exp
     setBusy(false);
     if (res.ok) {
       setErrors({});
-      if (!initial) setV((s) => ({ ...blank(), expense_date: s.expense_date, payment_mode: s.payment_mode, paid_for: s.paid_for, property_location: s.property_location }));
+      setTouched(false);
+      if (!initial) {
+        setV((s) => ({
+          ...makeBlank(defaults),
+          expense_date: s.expense_date,
+          payment_mode: s.payment_mode,
+          paid_for: s.paid_for,
+          property_location: s.property_location,
+        }));
+      }
     } else {
-      setErrors(res.fields ?? {}); // values stay put so nothing has to be retyped
+      setErrors(res.fields ?? {});
     }
   };
+
+  const subCategories = categories?.[v.category] ?? [];
 
   return (
     <form onSubmit={submit} className="expense-form" noValidate id={`${idPrefix}-form`}>
@@ -49,14 +89,14 @@ export default function ExpenseForm({ initial, onSubmit, submitLabel = 'Save exp
       </div>
       <div className="grid-2">
         <Field label="Category" error={errors.category}>
-          {(a) => <Select {...a} name="category" value={v.category} onChange={set('category')} options={CATEGORY_NAMES} placeholder="Choose category" />}
+          {(a) => <Select {...a} name="category" value={v.category} onChange={set('category')} options={categoryNames} placeholder="Choose category" />}
         </Field>
         <Field label="Sub-category" error={errors.sub_category}>
-          {(a) => <Select {...a} name="sub_category" value={v.sub_category} onChange={set('sub_category')} options={getSubCategories(v.category)} placeholder={v.category ? 'Choose sub-category' : 'Pick a category first'} disabled={!v.category} />}
+          {(a) => <Select {...a} name="sub_category" value={v.sub_category} onChange={set('sub_category')} options={subCategories} placeholder={v.category ? 'Choose sub-category' : 'Pick a category first'} disabled={!v.category} />}
         </Field>
       </div>
       <Field label="Payment mode" error={errors.payment_mode}>
-        {(a) => <Select {...a} name="payment_mode" value={v.payment_mode} onChange={set('payment_mode')} options={PAYMENT_MODES} />}
+        {(a) => <Select {...a} name="payment_mode" value={v.payment_mode} onChange={set('payment_mode')} options={payment_modes} />}
       </Field>
       <Field label="Merchant / description" error={errors.merchant}>
         {(a) => <Input {...a} name="merchant" type="text" maxLength={120} autoComplete="off" placeholder="e.g. Tulsi, auto, Dhobi" value={v.merchant} onChange={set('merchant')} />}
@@ -68,8 +108,8 @@ export default function ExpenseForm({ initial, onSubmit, submitLabel = 'Save exp
       {more && (
         <div className="disclosure-body">
           <div className="grid-2">
-            <Field label="Paid for" error={errors.paid_for}>{(a) => <Select {...a} name="paid_for" value={v.paid_for} onChange={set('paid_for')} options={FAMILY_MEMBERS} />}</Field>
-            <Field label="Property" error={errors.property_location}>{(a) => <Select {...a} name="property_location" value={v.property_location} onChange={set('property_location')} options={PROPERTIES} />}</Field>
+            <Field label="Paid for" error={errors.paid_for}>{(a) => <Select {...a} name="paid_for" value={v.paid_for} onChange={set('paid_for')} options={family_members} />}</Field>
+            <Field label="Property" error={errors.property_location}>{(a) => <Select {...a} name="property_location" value={v.property_location} onChange={set('property_location')} options={properties} />}</Field>
           </div>
           <Field label="Notes" error={errors.notes}>{(a) => <Textarea {...a} name="notes" rows={2} maxLength={500} value={v.notes} onChange={set('notes')} />}</Field>
         </div>

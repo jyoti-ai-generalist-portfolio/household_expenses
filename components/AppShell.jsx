@@ -1,4 +1,7 @@
 'use client';
+
+// Add this import at the top of components/AppShell.jsx:
+import { SettingsProvider } from '@/components/SettingsProvider'
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -75,6 +78,7 @@ export default function AppShell({ children }) {
   const current = NAV_ITEMS.find((n) => isActive(pathname, n.href));
 
   return (
+    <SettingsProvider>
     <SessionContext.Provider value={{ ...state, signOut }}>
       <div className="shell">
         <aside className="sidebar" aria-label="Primary">
@@ -128,5 +132,6 @@ export default function AppShell({ children }) {
         )}
       </div>
     </SessionContext.Provider>
+    </SettingsProvider>
   );
 }
