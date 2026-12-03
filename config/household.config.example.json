@@ -85,7 +85,7 @@
   "familyMembers": [
     "Household / Common",
     "ABC",
-    "DEF",
+    "DEF"
    ],
   "defaults": {
     "payment_mode": "Gpay",
