@@ -8,9 +8,14 @@
     "start": "next start",
     "test:responsive": "playwright test"
   },
+  "pnpm": {
+  "ignoredBuiltDependencies": ["core-js"]
+  },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.47.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.460.0",
     "next": "^15.0.0",
     "react": "^19.0.0",
@@ -19,5 +24,6 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0"
-  }
+  },
+  "packageManager": "pnpm@12.23.0"
 }

@@ -49,9 +49,25 @@ export async function POST(request) {
     .eq('id', 1)
     .maybeSingle();
 
-  const { ok, errors, value } = validateExpense(body, settings || {});
-  if (!ok) return NextResponse.json({ error: 'Fix the highlighted fields.', fields: errors }, { status: 422 });
 
+  const rawDate = String(body.expense_date ?? body.date ?? '').trim();
+  const dmy = rawDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const normalizedDate = dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : rawDate;
+
+  const normalizedInput = {
+    ...body,
+    expense_date: normalizedDate,
+    amount_inr: body.amount_inr ?? body.amount,
+  };
+
+  const { ok, errors, value } = validateExpense(normalizedInput, settings || {});
+  if (!ok) {
+    return NextResponse.json(
+      { error: 'Fix the highlighted fields.', fields: errors },
+      { status: 422 }
+    );
+  }
+  s
   const { data, error } = await supabase
     .from('expenses')
     .insert({ ...value, household_id: member.household_id, source_type: 'manual', created_by: user.id })
