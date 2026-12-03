@@ -1,6 +1,41 @@
 # Household Ledger — Codebase Knowledge
 
-> Repository reference for developers and coding assistants. This describes the checked-in implementation, not intended or planned functionality. Source reviewed: the tracked application, configuration, CI, and Supabase migration files. JavaScript/JSX is used throughout; there is no TypeScript compiler configuration, ORM, or separate `shared/` package.
+> Repository reference for developers and coding assistants. This describes the checked-in implementation, not intended or planned functionality. Source reviewed: tracked application/configuration/CI/migrations plus the presence and ignore status of the local household config (its potentially personal values are intentionally not reproduced). JavaScript/JSX is used throughout; there is no TypeScript compiler configuration, ORM, or separate `shared/` package.
+
+## Product Purpose & Feature Map
+
+Household Ledger is a private household-finance web app for recording INR expenses, organizing them by category/person/property/payment method, tracking recurring financial commitments, and planning annual budgets from historical spending. Its audience is the allowlisted members of a household; it is not a public multi-tenant signup product, although the database represents multiple household ids.
+
+| Feature | Business purpose | UI and implementation |
+|---|---|---|
+| Sign-in and household access | Restrict household records to Google identities on the household allowlist. | `components/AppShell.jsx`, `app/auth/callback/route.js`, `lib/authGuard.js`, `authorized_members` |
+| Daily expense capture | Record searchable, categorized spending with owner/property/payment context. | `app/expenses/page.jsx`, `components/ExpenseForm.jsx`, `app/api/v1/expenses/*` |
+| Quick add | Reduce repetitive data entry using household-specific expense presets. | `components/QuickAdd.jsx`, `quick_add_templates`, `/api/v1/expenses/quick-add` |
+| Expense export | Let members download a date-bounded report for external analysis or record keeping. | `app/expenses/page.jsx`, `/api/v1/expenses/export` |
+| Recurring mandates | Track subscriptions, EMIs and rentals, estimate monthly commitments, and deliberately log each charge as an expense. | `app/subscriptions/page.jsx`, `recurring_mandates`, `/api/v1/subscriptions/*` |
+| Budget planning | Turn a historical spreadsheet into an editable annual budget draft and compare saved budgets with recorded actuals. | `app/budgets/page.jsx`, `/api/v1/budgets/*`, `lib/budgetEngine.js` |
+| Household settings | Maintain shared categories, subcategories, properties, payment modes, family members and defaults. | `app/account/page.jsx`, `app/api/v1/settings/route.js`, `app_settings` |
+| Dashboard and navigation | Provide a recent-expense overview and access to modules from responsive shell navigation. | `app/page.jsx`, `components/AppShell.jsx`, `lib/masterData.js` |
+| Reconciliation and assistant | Reserve navigation/UX space for future modules; neither currently implements its advertised domain feature. | `app/reconciliation/page.jsx`, `app/assistant/page.jsx`, `components/ModulePlaceholder.jsx` |
+
+```mermaid
+flowchart LR
+  M[Allowlisted member] --> UI[Next.js App Router UI]
+  UI --> API[Next.js /api/v1 handlers]
+  API --> AUTH[Supabase Auth + member allowlist]
+  API --> DB[(Supabase Postgres / PostgREST)]
+  DB --> RLS[Household RLS policies]
+  API --> UI
+  UI -->|budget file upload| GEN[In-memory XLSX/CSV draft generation]
+  GEN --> UI
+  UI -->|explicit save| API
+```
+
+### Phase 1 findings
+
+- The core business loop is expense capture → expense history/export → budget actuals; recurring mandates can create a regular expense through an explicit user action.
+- There are no scheduled charge jobs, bank connections, automatic imports, webhooks, emails, or AI provider integrations in the checked-in runtime.
+- The application has responsive/PWA presentation, but the manifest and shell do not themselves provide offline persistence.
 
 ## 1. Architecture & Directory Overview
 
@@ -33,8 +68,8 @@ app/
     auth/session/route.js    Session/allowlist status
     settings/route.js        App settings read/write
     expenses/                Expense CRUD and quick-add
-    subscriptions/           Mandate handlers; item route currently mis-copied
-    budgets/                 Budget CRUD; generate route is currently a fragment
+    subscriptions/           Mandate collection, item-path copy, and charge logging
+    budgets/                 Budget CRUD and spreadsheet-to-draft generation
 components/
   AppShell.jsx               Auth gate, nav, SessionContext/useSession
   SettingsProvider.jsx       SettingsContext/useSettings
@@ -45,7 +80,7 @@ components/
   ModulePlaceholder.jsx      Placeholder shell for unfinished modules
   ui/index.jsx               Buttons, fields, modal, alerts, display primitives
 config/
-  household.config.json     Local master lists/defaults and currency config
+  household.config.json     Required local master lists/defaults; ignored by Git
 lib/
   masterData.js              Static config fallback, currency, nav constants
   authGuard.js                Allowlist gate
@@ -64,7 +99,7 @@ tests/
 .github/workflows/             Supabase schema/type checks and migration deployment
 ```
 
-No `server/`, `client/`, `src/`, or `shared/` directory exists. The `app/` directory is both the React UI routing layer and the API route layer. `requirements.txt` lists Python notebook/data dependencies only; Python is not part of the application runtime.
+No `server/`, `client/`, `src/`, or `shared/` directory exists. The `app/` directory is both the React UI routing layer and the API route layer. `requirements.txt` lists Python notebook/data dependencies only; Python is not part of the application runtime. `config/household.config.json` exists in this working tree but is explicitly ignored in `.gitignore`; a clean checkout will not receive it, although `lib/masterData.js` imports it unconditionally. Treat provisioning this local file as a build prerequisite and do not commit household-specific values.
 
 ### Authentication/data flow
 
@@ -72,6 +107,15 @@ No `server/`, `client/`, `src/`, or `shared/` directory exists. The `app/` direc
 2. `requireMember()` creates a server Supabase client, calls `auth.getUser()`, then queries `authorized_members` by lowercase email. Protected API routes should use this first and use the returned household id to scope each table operation.
 3. Browser UI fetches settings and domain data from the Next route handlers. Server Supabase clients use cookie-based auth; browser clients use Supabase SSR browser session handling.
 4. Postgres RLS is a second line of defense for household records. The migration defines `is_household_member(household_id)` and membership-based policies. **Exception to follow-up:** `app_settings` currently has broad authenticated `FOR ALL USING (true)` policy, and its PUT handler checks only authenticated Supabase user, not `requireMember()`.
+
+### Feature data flows and integrations
+
+- **Expense list/create/edit/delete:** The client calls `/api/v1/expenses`; collection and item handlers require an allowlisted member, validate using configured `app_settings`, and constrain reads/writes by the member's `household_id`. The manual create path currently has the stray `s` runtime defect called out above. Quick-add instead loads a same-household active preset and uses the same expense validator before insert.
+- **Expense export:** The browser downloads an attachment from the Node.js export handler. The API applies required date bounds and optional category/text filters, fetches all matching rows for the member's household, then generates CSV/XLSX via `xlsx` or PDF via `jspdf`/`jspdf-autotable`.
+- **Recurring mandates:** Collection handlers use `getMemberContext()`, `getSettings()`, and `validateMandate()`. Listing decorates records with pure scheduling calculations; logging is an explicit POST that converts the mandate fields into a validated expense record. There is no automatic debit execution or scheduler.
+- **Budgets:** The generator parses the uploaded first worksheet in memory and returns a draft; the page lets the user edit it and later PUTs the rows. Budget GET independently fetches the selected year's budget rows and expenses in parallel and calculates actuals in JavaScript. No spreadsheet rows are imported into the expense ledger.
+- **Settings:** The account page edits a local settings copy and persists the singleton through PUT. `SettingsProvider` fetches the same API to supply dropdown choices throughout the authenticated app. The settings route and table do not currently enforce the same allowlist boundary as feature routes.
+- **External systems:** Supabase Auth/Google OAuth, Supabase PostgREST/Postgres and the Supabase SSR cookie adapter are the only application integrations. CSV/XLSX/PDF generation is local server computation; browser downloads use Blob URLs. No outbound notification or external finance API is wired.
 
 ## 2. React Shared Components, Custom Hooks & Contexts
 
@@ -139,7 +183,7 @@ All paths below are Next.js route handlers. Most responses are JSON; auth failur
 | `GET /api/v1/settings` | `app/api/v1/settings/route.js` | Loads row `id=1` from `app_settings`, or static defaults. Does **not** call `requireMember()`. |
 | `PUT /api/v1/settings` | same | Writes the single settings row after checking Supabase authentication and basic object/array shape. Not restricted to allowlisted membership in the handler. |
 | `GET /api/v1/expenses` | `app/api/v1/expenses/route.js` | Authenticated, household-scoped expense pagination/filtering. Query `limit` (1–100, default 25), `offset` (0+), `from`, `to`, `category`, `sub_category`, `payment_mode`, `paid_for`, `property_location`, `q`. Response `{expenses,total,limit,offset}`. |
-| `POST /api/v1/expenses` | same | Validates expense from live app settings and inserts `source_type: 'manual'`; 201 `{expense}` or 422 `{error,fields}`. |
+| `POST /api/v1/expenses` | same | Validates expense from live app settings and intends to insert `source_type: 'manual'`; currently a stray identifier throws for valid payloads before insert. Invalid fields return 422 `{error,fields}`. |
 | `PATCH /api/v1/expenses/:id` | `app/api/v1/expenses/[id]/route.js` | Validates the full expense payload (not a partial patch), updates only this household's row; 404 if absent. |
 | `DELETE /api/v1/expenses/:id` | same | Deletes household-scoped row; returns `{deleted:true,id}` or 404. |
 | `GET /api/v1/expenses/quick-add` | `app/api/v1/expenses/quick-add/route.js` | Lists active household templates sorted by `sort_order`. |
@@ -147,19 +191,23 @@ All paths below are Next.js route handlers. Most responses are JSON; auth failur
 | `GET /api/v1/subscriptions` | `app/api/v1/subscriptions/route.js` | Household mandates with optional `status`, `payment_mode`, `activeOn`, `q`; decorates rows with `monthly_equivalent` and `next_due`. Response `{mandates,summary}`. |
 | `POST /api/v1/subscriptions` | same | Validates and inserts a mandate; 201 `{mandate}`; duplicate household/service name returns 409. |
 | `PATCH /api/v1/subscriptions` | same | Body `{id,...fields}`; merges with stored record, validates, then updates. Completion without explicit end date closes it at today (not before start date). |
-| `GET /api/v1/subscriptions/:id` and `PUT /api/v1/subscriptions/:id` | `app/api/v1/subscriptions/[id]/route.js` | **Incorrect implementation:** the checked-in file is a duplicate of the budgets collection route, despite its subscriptions path. It reads/writes `budgets`; do not rely on it or copy it as a valid mandate endpoint. There are no `GET`/`PUT` exports there named for item handling beyond copied budget collection handlers. |
+| `GET /api/v1/subscriptions/:id` and `PUT /api/v1/subscriptions/:id` | `app/api/v1/subscriptions/[id]/route.js` | **Incorrect implementation:** the file exports `GET` and `PUT`, but ignores the id and reads/writes `budgets`; do not rely on it as a mandate item endpoint. |
 | `GET /api/v1/budgets` | `app/api/v1/budgets/route.js` | Query `year` (valid 2000–2100 or current year); joins budget rows to expense actuals in JS. |
 | `PUT /api/v1/budgets` | same | Body `{year, rows, replace?}`; max 500, validates categories/amounts/duplicates, upserts; when `replace` deletes absent lines. |
-| `POST /api/v1/budgets/generate` | `app/api/v1/budgets/generate/route.js` | **Not an endpoint implementation:** file contains a fragment referencing undeclared `kept`, `cats`, `catNames`, `round2`, and `warnings`, with no route export/import/response. Budget UI expects a multipart upload here, but generation is not functional in the current source. |
-| `POST /api/v1/subscriptions/:id/log` | no working handler | UI posts to `/api/v1/subscriptions/${id}/log`; current dynamic route is the copied budget route and exports no logging handler. Mandate-to-expense logging is therefore not implemented by a functioning route in this source snapshot. |
+| `POST /api/v1/budgets/generate` | `app/api/v1/budgets/generate/route.js` | Accepts multipart `file` plus optional `budget_year`, `growth_pct`, `baseline_year`, `months_covered`; parses the first XLSX/XLS/CSV sheet in memory, excludes marked one-offs and qualifying outliers, then returns an editable draft with warnings and excluded rows. It does not write expenses or budgets. |
+| `GET /api/v1/expenses/export` | `app/api/v1/expenses/export/route.js` | Required `from`/`to` dates, optional `format=xlsx|csv|pdf`, `category`, and `q`; returns an attachment built from household-scoped expense rows. |
+| `POST /api/v1/subscriptions/:id/log` | `app/api/v1/subscriptions/[id]/log/route.js` | Loads a household mandate, checks exact same-date/same-merchant duplicate unless `force:true`, validates expense fields, then inserts an expense with `source_type:'subscription'`. |
 | `GET /auth/callback` | `app/auth/callback/route.js` | Exchanges OAuth `code` for session then redirects to `/`; on exchange error redirects with `?auth_error=1`. |
+
+**Known runtime defect:** in `app/api/v1/expenses/route.js`, the manual-expense POST handler evaluates a standalone `s` identifier after validation and before the insert. A valid payload therefore throws `ReferenceError` and does not create an expense; remove/fix that stray statement as a separate code change and add an API test. Quick-add and subscription-log inserts use separate handlers and are not affected by this specific defect.
 
 ### Database/middleware boundaries
 
 - The SQL schema is `household_expenses` (not `public` by default in code); set `DB_SCHEMA` or `NEXT_PUBLIC_DB_SCHEMA` consistently with Supabase configuration. The browser client uses only `NEXT_PUBLIC_DB_SCHEMA`; server client prefers `DB_SCHEMA`, then `NEXT_PUBLIC_DB_SCHEMA`, then `public`.
 - Membership helpers in SQL are `current_household_ids()` and `is_household_member(uuid)`; the API selects a household id from allowlist membership and predicates data operations on it.
 - Table access errors are mostly converted to JSON route errors; pure helper failures can throw and are caught selectively in budget GET. No shared logger is configured; do not invent a log framework.
-- No server-side file upload/parser implementation is present for budget generation despite UI controls and dependency `xlsx`.
+- There is no app-level cache, cache invalidation layer, Redis, or request middleware. `AppShell` and `SettingsProvider` explicitly fetch session/settings with `cache: 'no-store'`; feature pages use direct `fetch` calls. Several API routes also export `dynamic = 'force-dynamic'`.
+- Budget file upload/parsing is implemented in `app/api/v1/budgets/generate/route.js` using `xlsx`; it is in-memory draft generation, not expense import or persistence.
 
 ## 4. Exhaustive Function & Hook Reference
 
@@ -460,7 +508,10 @@ Each row below describes a page-local named function/component. They are impleme
 | `quickLog(template,amount): Promise<{ok:boolean,error?:string}>` | same | POSTs template id/optional amount to quick-add endpoint; flashes and reloads on success. |
 | `update(values): Promise<{ok:boolean,fields?:object,error?:string}>` | same | PATCHes current editing row; clears edit modal and reloads on success. |
 | `confirmDelete(): Promise<void>` | same | DELETEs selected row, clears busy/modal state, flashes success/error and reloads after success. |
-| `ExpensesPage(): JSX.Element` | same | Owns expense filters, pagination, editor/deletion dialogs, quick-add and toast; composes `ExpenseForm`, `ExpenseList`, `QuickAdd`, `useSettings`, and shared primitives. |
+| `firstDayOfMonthLocal(): string` | same | Returns the browser-local first calendar day of the current month; initializes the export dialog range. |
+| `ExportDialog({currentCat,currentQuery,onDone,onCancel}): JSX.Element` | same | Client-side date/format/filter dialog. Requests an export blob, triggers a browser download, and reports request errors in the dialog. |
+| `handleExport(event): Promise<void>` | same | Validates range, optionally carries category/text filters, fetches the export endpoint, and uses an object URL to download the response. |
+| `ExpensesPage(): JSX.Element` | same | Owns expense filters, pagination, editor/deletion/export dialogs, quick-add and toast; composes `ExpenseForm`, `ExpenseList`, `QuickAdd`, `useSettings`, and shared primitives. |
 | `TagListEditor({title,items=[],placeholder,onAdd,onRemove}): JSX.Element` | `app/account/page.jsx` | Private tag editor. `onAdd(value:string)` and `onRemove(value:string)` are called after trimmed nonempty, nonduplicate add or item removal. |
 | `AccountPage(): JSX.Element` | same | Loads and saves `/api/v1/settings`, edits defaults/category/subcategory lists, reads session and settings context. |
 | `handleSave(): Promise<void>` | same | Guards missing settings/already-saving, PUTs the current settings object, reconciles selected category from response, and stores success/failure status text. |
@@ -479,14 +530,14 @@ Each row below describes a page-local named function/component. They are impleme
 | `load(): Promise<void>` | same | GETs selected year's budget report and sets loading/error/data state. |
 | `saveRows(rows,replace=false): Promise<boolean>` | same | PUTs `{year,rows,replace}`; reports API error in page state and returns success boolean. |
 | `commitSavedRow(row): Promise<boolean>` | same | Saves one existing row, announces success and reloads after save. |
-| `generate(event): Promise<void>` | same | Handles upload form, submits `FormData` to `/api/v1/budgets/generate`; that route is only a fragment at present, so this workflow cannot work end-to-end. |
+| `generate(event): Promise<void>` | same | Handles upload form, submits `FormData` to `/api/v1/budgets/generate`; on success stores the returned editable draft locally, without saving it until `saveDraft()`. |
 | `commitDraftRow(row): Promise<true>` | same | Replaces matching draft line in local draft state; no server call. |
 | `saveDraft(): Promise<void>` | same | Confirms replace when budget exists, saves all draft rows with replace enabled, resets local draft/upload and reloads on success. |
 | `BudgetsPage(): JSX.Element` | same | Client budget planner with actuals, upload/generation draft view, line edits, chart, filters and notices. |
 | `api(url,opts): Promise<{res:Response,body:object}>` | `app/subscriptions/page.jsx` | Private JSON fetch helper; parses response body best-effort and defaults to `{}`. |
 | `fmtDate(s): string` | same | Formats a date in `en-IN`; falsey value becomes `"Ongoing"`. |
 | `MandateForm({initial,onSaved,onCancel}): JSX.Element` | same | Private create/edit form. Submits POST for new rows, PATCH to collection for existing row; `onSaved(mandate)` only after successful response. |
-| `LogDialog({mandate,onDone,onCancel}): JSX.Element` | same | Private amount/date dialog POSTing `{expense_date,amount_inr,force}` to `/api/v1/subscriptions/:id/log`; route not implemented correctly in current tree. |
+| `LogDialog({mandate,onDone,onCancel}): JSX.Element` | same | Private amount/date dialog POSTing `{expense_date,amount_inr,force}` to the implemented `/api/v1/subscriptions/:id/log`; a 409 duplicate response reveals “Log anyway” and retries with `force:true`. |
 | `flash(message,tone='success'): void` | same | Updates toast and 3.5-second timer. |
 | `load(): Promise<void>` | same | Applies status/payment-mode filters to GET `/api/v1/subscriptions`, then sets mandate list and summary or load error. |
 | `patch(m,changes,msg): Promise<boolean>` | same | PATCHes `{id,...changes}` to collection; flashes and reloads on success, returns response `ok`. |
@@ -798,7 +849,7 @@ Route handler functions are public HTTP contracts. Examples below show the actua
 - **File Path**: `app/api/v1/expenses/route.js`
 - **Purpose**: Lists household expenses with filters or validates and creates a manual expense.
 - **Parameters / Props**: GET URL parameters listed in API table. POST JSON expense fields listed under `validateExpense`.
-- **Return Value**: GET `{expenses,total,limit,offset}`; POST 201 `{expense}`; auth errors; POST malformed JSON 400, invalid fields 422, DB errors 500.
+- **Return Value**: GET `{expenses,total,limit,offset}`. Intended POST response is 201 `{expense}`; malformed JSON returns 400 and validation failures 422. **Current defect:** valid POST data reaches a stray undeclared `s` expression and throws before the insert, so the documented success response is not currently reachable.
 - **Side Effects / Dependencies**: `requireMember`, settings query, expense select/insert.
 - **Usage Example**:
   ```js
@@ -826,6 +877,15 @@ Route handler functions are public HTTP contracts. Examples below show the actua
 - **Side Effects / Dependencies**: `requireMember`, parallel template/settings reads, `validateExpense`, expense insert. Defaults date from a fixed +5.5h offset.
 - **Usage Example**: `await fetch('/api/v1/expenses/quick-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({template_id:id,amount_inr:250})});`
 
+#### `GET(request)` — expense export
+- **Name & Signature**: `GET(request: Request): Promise<Response>`
+- **File Path**: `app/api/v1/expenses/export/route.js`
+- **Purpose**: Produces a download for household expenses in a closed date range.
+- **Parameters / Props**: Required `from` and `to` query parameters in `YYYY-MM-DD`; optional `format` (`xlsx` default, `csv`, or `pdf`), `category`, and `q`.
+- **Return Value**: CSV text, XLSX buffer, or PDF buffer with attachment headers; invalid dates/range/format return 400, query failure 500. CSV/XLSX include the property field; the PDF table omits it.
+- **Side Effects / Dependencies**: Calls `requireMember()`, reads all matching household-scoped expense rows, builds files using `xlsx`, `jspdf`, and `jspdf-autotable`. There is no pagination or export row cap.
+- **Usage Example**: `window.location.href = '/api/v1/expenses/export?from=2026-01-01&to=2026-12-31&format=csv';`
+
 #### `GET(request)` / `POST(request)` / `PATCH(request)` — subscriptions collection
 - **Name & Signature**: `GET(request: Request): Promise<NextResponse>`; `POST(request: Request): Promise<NextResponse>`; `PATCH(request: Request): Promise<NextResponse>`
 - **File Path**: `app/api/v1/subscriptions/route.js`
@@ -834,6 +894,15 @@ Route handler functions are public HTTP contracts. Examples below show the actua
 - **Return Value**: GET `{mandates,summary:{total,active_count,monthly_commitment_inr}}`; create 201 `{mandate}`; patch `{mandate}`. Bad JSON/missing id/validation/duplicate/not found/database cases return 400/409/404/500 as implemented.
 - **Side Effects / Dependencies**: `getMemberContext`, `getSettings`, database `recurring_mandates`; `validateMandate`, `isActiveOn`, `monthlyEquivalent`, `nextDue`, `todayISO`.
 - **Usage Example**: `const data = await fetch('/api/v1/subscriptions?status=Active').then(r => r.json());`
+
+#### `POST(request,{params})` — log a mandate charge as an expense
+- **Name & Signature**: `POST(request: Request, context: {params: Promise<{id:string}>}): Promise<NextResponse>`
+- **File Path**: `app/api/v1/subscriptions/[id]/log/route.js`
+- **Purpose**: Converts one user-confirmed recurring mandate charge into a ledger expense; it is not an automatic billing operation.
+- **Parameters / Props**: JSON `{expense_date,amount_inr?,force?,category?,sub_category?,merchant?,payment_mode?,paid_for?,property_location?,notes?}`. `expense_date` must be supplied and valid; amount and other expense fields default from the mandate where the handler explicitly provides fallbacks.
+- **Return Value**: 201 `{expense}`; 400 invalid body/id, 404 mandate missing from this household, 409 exact same-date/same-merchant duplicate unless `force:true`, 422 expense validation errors, 500 query/insert error.
+- **Side Effects / Dependencies**: Requires allowlisted member; validates through `validateExpense`; inserts into `expenses` with `source_type:'subscription'` and `created_by`. Duplicate-query errors are logged but do not prevent attempting the insert.
+- **Usage Example**: `await fetch('/api/v1/subscriptions/'+id+'/log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expense_date:'2026-12-03',force:false})});`
 
 #### `GET(request)` / `PUT(request)` — misrouted subscription item file
 - **Name & Signature**: `GET(request: Request): Promise<NextResponse>`; `PUT(request: Request): Promise<NextResponse>`
@@ -852,6 +921,16 @@ Route handler functions are public HTTP contracts. Examples below show the actua
 - **Return Value**: GET budget-vs-actual payload and `has_budget`; PUT `{saved:number}`. Invalid body/rows 400, DB failure 500, auth response passthrough.
 - **Side Effects / Dependencies**: `getMemberContext`, `getSettings`, budget and expense queries, upsert and optional deletes; `normalizeCategories`, `budgetGroupFor`, budget engine helpers.
 - **Usage Example**: `const result = await fetch('/api/v1/budgets?year=2027').then(r => r.json());`
+
+#### `POST(request)` — generate an editable budget draft
+- **Name & Signature**: `POST(request: Request): Promise<NextResponse>`
+- **File Path**: `app/api/v1/budgets/generate/route.js`
+- **Purpose**: Uses a household member-provided expense sheet to propose annual budget lines; draft generation is separate from saving those lines.
+- **Parameters / Props**: Multipart form: required `file` (first worksheet of `.xlsx`, `.xls`, or `.csv`); optional `budget_year`, `growth_pct`, `baseline_year`, `months_covered`.
+- **Return Value**: `{budget_year,summary:{baseline_year,months_covered},rows,warnings,one_off_excluded}`; empty/invalid files or no usable positive amounts return 400; caught parse/runtime errors return 500.
+- **Side Effects / Dependencies**: Requires allowlisted member; parses in memory with `xlsx`; reads live settings for category matching; no database writes. Drops non-positive/unparseable amounts, can keep unknown categories with warnings, and returns recognized outliers/one-offs separately.
+- **Generation rules**: Unless explicitly chosen, the baseline is the most frequent year among parsed dates (or target year minus one when there are no dated rows). Automatic months covered is the number of distinct months remaining after exclusions; rows are scaled by `12 / monthsCovered`, then by `1 + growth_pct / 100`. Unknown categories are retained as-is with warnings.
+- **Usage Example**: Submit a browser `FormData` body containing `file` and optional controls to `/api/v1/budgets/generate`; do not set a JSON `Content-Type` manually.
 
 #### `GET(request)` — OAuth callback
 - **Name & Signature**: `GET(request: Request): Promise<NextResponse>`
@@ -875,7 +954,7 @@ Route handler functions are public HTTP contracts. Examples below show the actua
 
 #### `dynamic` and `runtime` route configuration exports
 - **Name & Signature**: `dynamic: 'force-dynamic'`; `runtime: 'nodejs'`
-- **File Path**: `app/api/v1/auth/session/route.js`, `app/api/v1/expenses/route.js`, `app/api/v1/expenses/quick-add/route.js` export `dynamic`; budget/subscriptions collection handlers and the misrouted subscriptions item handler export `runtime`.
+- **File Path**: `app/api/v1/auth/session/route.js`, `app/api/v1/expenses/route.js`, `app/api/v1/expenses/quick-add/route.js`, `app/api/v1/expenses/export/route.js`, and `app/api/v1/subscriptions/[id]/log/route.js` export `dynamic`; budget and subscription route handlers export `runtime` where required.
 - **Purpose**: Next.js route-segment configuration; selects dynamic rendering and/or Node.js execution for those routes.
 - **Parameters / Props**: Not callable; static exported string literals.
 - **Return Value**: N/A.
@@ -910,6 +989,7 @@ These are also supported reuse APIs; exact values are described in section 5.
 - `components/ui/index.jsx`: internal `ALERT_ICONS` maps alert tones to Lucide icons.
 - `lib/mandateSchedule.js`: `iso(Date)` returns the first ten chars of ISO timestamp; `addMonths(date,n,anchorDay)` clamps to end of month to preserve anchor-day intent.
 - `app/api/v1/budgets/route.js`: private `parseYear(v)` accepts only integer years 2000–2100, otherwise null.
+- `app/api/v1/budgets/generate/route.js`: `pickField(row,candidates)` matches headers case-insensitively after removing punctuation/spacing; `parseExpenseDate(raw)` accepts ISO-like strings, day-first dates, Excel serials and JS-parseable strings; `parseAmount(raw)` removes rupee signs, commas and whitespace before numeric conversion. These are local parser helpers, not shared APIs.
 - `app/api/v1/subscriptions/route.js`: private `decorate(m)` adds `monthly_equivalent` and `next_due`.
 - `app/budgets/page.jsx` / `app/subscriptions/page.jsx`: helpers/components shown above are page-local and should not be imported elsewhere without deliberate extraction.
 - `tests/responsive.spec.js`: `mockApi(page,{session=MEMBER,status=200})` installs browser mocks for session and expense APIs and owns a local saved-row array; `noHorizontalOverflow(page)` asserts document scroll width is at most client width. Its viewport/session/expense/template constants are test fixtures, not app configuration.
@@ -920,7 +1000,7 @@ There are no declared TS interfaces/types. The following are the actual inferred
 
 ### Expense and template records
 
-- **Expense row** (migration-backed): `{id: uuid, household_id: uuid, expense_date: date, month_num: generated smallint, category: string, sub_category: string, merchant: string|null, amount_inr: numeric(12,2), payment_mode: string, paid_for: string, property_location: string, notes: string|null, source_type: 'manual'|'quick_add'|'import'|'reconciliation'|'subscription', created_by: uuid|null, created_at: timestamptz}`. Migration 003 allows `subscription` in addition to original source types.
+- **Expense row** (migration-backed): `{id: uuid, household_id: uuid, expense_date: date, month_num: generated smallint, category: string, sub_category: string, merchant: string|null, amount_inr: numeric(12,2), payment_mode: string, paid_for: string, property_location: string, notes: string|null, source_type: 'manual'|'quick_add'|'import'|'reconciliation'|'subscription', created_by: uuid|null, created_at: timestamptz}`. The second checked-in migration adds `subscription` to the original source-type constraint.
 - **Expense create/update payload**: `expense_date`, `amount_inr`, `category`, `sub_category`, `merchant?`, `payment_mode`, `paid_for`, `property_location`, `notes?`. Validator normalizes nullable merchant/notes and rounds amount.
 - **Quick-add template**: `{id,household_id,label,category,sub_category,merchant?,default_amount_inr:number|null,payment_mode,paid_for,property_location,sort_order,is_active,created_at}`.
 - **Expense list response**: `{expenses: ExpenseRow[], total: number, limit: number, offset: number}`.
@@ -928,7 +1008,7 @@ There are no declared TS interfaces/types. The following are the actual inferred
 
 ### Settings and membership
 
-- **Settings response/row**: `{id?,currency:{code,symbol,locale},categories:Record<string,string[]>,properties:string[],payment_modes:string[],family_members:string[],defaults:{payment_mode:string,paid_for:string,property_location:string},updated_at?,updated_by?}`. Fallback constants come from `config/household.config.json`.
+- **Settings response/row**: `{id?,currency:{code,symbol,locale},categories:Record<string,string[]>,properties:string[],payment_modes:string[],family_members:string[],defaults:{payment_mode:string,paid_for:string,property_location:string},updated_at?,updated_by?}`. Runtime fallback constants come from `config/household.config.json`, which is ignored and not tracked; exact household data must be provisioned locally and must not be copied into this document.
 - **Authorized member**: `{id,household_id,email,display_name,role:'admin'|'member',created_at}`. Auth lookup projects email/name/role/household id.
 - **Session API**: success `{authenticated:true,authorized:true,user:{id,email},member:{display_name,role,household_id}}`; failure body includes `authenticated`, `authorized:false`, `email|null`, `error`.
 
@@ -974,6 +1054,44 @@ Migrations reside in `supabase/migrations/`; the file `20261127061212_2026112600
 - SQL functions `current_household_ids()` and `is_household_member(h uuid)` are `SECURITY DEFINER` helpers used by RLS; `set_updated_at()` is a trigger function.
 - Expense source check is expanded by subscriptions/budgets migration to include `subscription`.
 
+```mermaid
+erDiagram
+  AUTHORIZED_MEMBERS {
+    uuid id PK
+    uuid household_id
+    text email UK
+    text role
+  }
+  EXPENSES {
+    uuid id PK
+    uuid household_id
+    uuid created_by FK
+    date expense_date
+    numeric amount_inr
+  }
+  QUICK_ADD_TEMPLATES {
+    uuid id PK
+    uuid household_id
+    text label
+  }
+  RECURRING_MANDATES {
+    uuid id PK
+    uuid household_id
+    text service_name
+  }
+  BUDGETS {
+    uuid id PK
+    uuid household_id
+    int budget_year
+  }
+  APP_SETTINGS {
+    int id PK
+    jsonb categories
+  }
+```
+
+The diagram intentionally does not draw `household_id` foreign-key edges: the migrations do not declare a `households` table or FKs from feature rows to `authorized_members`. RLS compares each row's household id to the JWT email's allowlisted household ids. `app_settings` is a global singleton (`id=1`), not household-keyed. `expenses.created_by` and `app_settings.updated_by` reference Supabase `auth.users`.
+
 ## 6. Conventions & Extension Guidelines
 
 - **Naming/layout:** App Router URLs follow directory/file names. API resources live below `app/api/v1/<resource>/route.js`; nested `[id]` segments are dynamic parameters. Keep resource-specific UI in `app/<resource>/page.jsx`, shared UI in `components/`, reusable domain helpers in `lib/`.
@@ -987,4 +1105,133 @@ Migrations reside in `supabase/migrations/`; the file `20261127061212_2026112600
 - **Tests:** Add/extend Playwright checks in `tests/responsive.spec.js`; existing tests mock session and expense APIs and cover six viewport classes, no horizontal overflow, navigation, touch targets, expense validation/save, and delete confirmation. Run `npm run test:responsive`; `npm run build` checks Next compilation.
 - **Migrations/deploy:** Add schema changes as new timestamped SQL migrations; define indexes, constraints, grants, RLS policies and update triggers where appropriate. CI runs Supabase local DB startup, strict migration coverage, type generation comparison; staging deploys from `develop`, production is workflow-dispatch.
 - **Dependency discipline:** Existing npm dependencies include Next/React/Supabase/Lucide/xlsx/Playwright. Do not add a framework, ORM, global state package, or validation dependency where current patterns suffice.
-- **Known implementation gaps to account for:** `/api/v1/subscriptions/[id]` contains copied budget handlers; `budgets/generate/route.js` is a top-level fragment, not a POST handler; the subscriptions UI calls an unimplemented `/log` endpoint; the account settings handler is auth-only and SQL settings RLS is broadly authenticated. Fix and test these as separate feature/bug work before relying on them.
+- **Things You Must Know Before Changing Code**
+  - `/api/v1/expenses` manual POST has a stray `s` expression after validation, which throws before the insert. It is not a harmless typo; valid manual expense creation is broken in the checked-in source.
+  - `/api/v1/subscriptions/[id]` is an accidental copy of the budget handlers. The separate `/api/v1/subscriptions/[id]/log` route is implemented and used by the UI; do not conflate the two.
+  - Budget generation works as a draft flow. It reads only the first worksheet, processes the uploaded workbook in memory, and never creates ledger expenses. The user must review/edit and explicitly save the draft.
+  - Outlier policy is business logic: rows flagged one-off are excluded; otherwise a row is treated as an outlier only when its category/subcategory bucket has at least five rows, amount is over five times the bucket median and at least INR 15,000, unless protected rent/maintenance/investment rules match. Changing those thresholds changes suggested budgets.
+  - `auto_capture` is only a stored mandate flag. Charges are never automatically captured; a member clicks “Log expense”. Duplicate detection is exact merchant plus date and can be overridden with `force:true`.
+  - The subscriptions UI permits logging for paused mandates (only Completed disables its button), and the log API does not independently require Active status. Reactivating a Completed mandate does not clear an old `end_date`; the row may remain outside its active date range and have no next due date.
+  - The budget page defaults to the next calendar year from October onward (`getMonth() >= 9`), otherwise to the current year. This is a UI default, not a server-side fiscal-year rule.
+  - `budget_group` has two sources: SQL default `"Living & Lifestyle"` and route defaults from `budgetGroupFor()` (`Fixed`/`Variable`). Normalize this before introducing new budget flows.
+  - Category and settings changes do not rewrite old expense/mandate/budget values. Removing a category can make existing data no longer selectable in new forms.
+  - `app_settings` is globally shared and has permissive authenticated RLS (`FOR ALL USING (true)`); the settings handlers use Supabase authentication but not the allowlist. It is not protected like household-scoped feature APIs.
+  - The `admin`/`member` role is displayed in Account but no role-based authorization branch is applied by the app routes.
+  - The config file `config/household.config.json` is ignored by Git but imported unconditionally by `lib/masterData.js`. Clean checkouts/build agents need a locally provisioned file. Never add real household-specific settings to tracked source or documentation.
+  - `README.md` is stale: it refers to `supabase/migrations/001_core_expenses.sql`, which is not the checked-in migration path; current schema files are the timestamped SQL files listed in the repository index.
+  - `validateMandate()` checks date shape with a regex but does not validate impossible calendar dates; SQL date constraints may reject such values later. `validateExpense()` does perform a UTC round-trip calendar-date check.
+  - Budget generation has no explicit upload-size bound and holds file/workbook/rows in memory. Expense export also has no pagination/row cap. Keep this in mind if the app moves beyond small household datasets.
+  - Some UI fallbacks obscure errors: the dashboard renders an empty list after fetch failure, and `SettingsProvider` keeps static/local fallback values after failure. Do not treat those values as confirmed server state.
+  - CI workflows focus on Supabase migration coverage/type generation and migration deployment; they do not run the Next.js build or Playwright suite. The workflow's `types.gen.ts` is not tracked, so inspect its diff check before assuming it enforces a checked-in generated-types contract. `npm run test:responsive` uses a production build/server and mocks its API, so it does not exercise live Supabase handlers.
+  - `package.json` declares pnpm as the package manager, while `README.md` uses npm commands. `Dockerfile.dev` chooses pnpm when `pnpm-lock.yaml` is present.
+  - The staging workflow filename is `.github/workflows/staging,yaml` (comma in the suffix). Verify whether GitHub Actions recognizes it; the standard workflow extensions are `.yml` and `.yaml`.
+
+## 7. Repository Index, Assumptions & Phase State
+
+The file anchors below use repository-relative paths and the syntax `[[F:path#line-range#hash8]]`. `hash8` is the first eight hexadecimal characters of SHA-256 for the complete file bytes at this documentation snapshot; the range spans that complete file. Recompute anchors when source files change. This inventory prioritizes 50 tracked runtime, schema, test, and deployment files; generated dependencies and the ignored local household config are excluded.
+
+### FILE INDEX — prioritized source snapshot
+
+| Priority | Path / source anchor | Type | Lines | Hash8 | Notes |
+|---|---|---:|---:|---|---|
+| P0 | [[F:app/layout.jsx#1-21#882f0bca]] | UI entry | 21 | `882f0bca` | Root document, metadata, shell |
+| P0 | [[F:app/page.jsx#1-25#c5c69d39]] | UI page | 25 | `c5c69d39` | Dashboard |
+| P0 | [[F:app/account/page.jsx#1-727#440f56fb]] | UI page | 727 | `440f56fb` | Profile and editable settings |
+| P0 | [[F:app/expenses/page.jsx#1-315#5a9c331b]] | UI page | 315 | `5a9c331b` | Expenses, quick add, filters and export |
+| P0 | [[F:app/budgets/page.jsx#1-366#451a352f]] | UI page | 366 | `451a352f` | Budget report, upload draft and edits |
+| P0 | [[F:app/subscriptions/page.jsx#1-296#b4a959db]] | UI page | 296 | `b4a959db` | Mandates and charge logging UI |
+| P0 | [[F:app/api/v1/auth/session/route.js#1-23#367c4376]] | API | 23 | `367c4376` | App shell auth status |
+| P0 | [[F:app/api/v1/budgets/generate/route.js#1-345#b1b37d5e]] | API | 345 | `b1b37d5e` | Sheet parser and budget draft |
+| P0 | [[F:app/api/v1/budgets/route.js#1-97#5425f9e5]] | API | 97 | `5425f9e5` | Budget reads/writes |
+| P0 | [[F:app/api/v1/expenses/[id]/route.js#1-41#f322f2bc]] | API | 41 | `f322f2bc` | Expense edit/delete |
+| P0 | [[F:app/api/v1/expenses/export/route.js#1-204#82d910ed]] | API | 204 | `82d910ed` | CSV/XLSX/PDF downloads |
+| P0 | [[F:app/api/v1/expenses/quick-add/route.js#1-61#8789fde2]] | API | 61 | `8789fde2` | Preset list and insert |
+| P0 | [[F:app/api/v1/expenses/route.js#1-78#55300f04]] | API | 78 | `55300f04` | Expense list/create; includes noted stray `s` |
+| P0 | [[F:app/api/v1/settings/route.js#1-97#cd4aed84]] | API | 97 | `cd4aed84` | Settings read/write |
+| P0 | [[F:app/api/v1/subscriptions/[id]/log/route.js#1-126#32570295]] | API | 126 | `32570295` | Mandate-to-expense insert |
+| P0 | [[F:app/api/v1/subscriptions/[id]/route.js#1-92#e8c2196a]] | API | 92 | `e8c2196a` | Misrouted copied budget handlers |
+| P0 | [[F:app/api/v1/subscriptions/route.js#1-101#dabe6b80]] | API | 101 | `dabe6b80` | Mandate collection |
+| P1 | [[F:app/auth/callback/route.js#1-13#c973d53a]] | Auth route | 13 | `c973d53a` | OAuth code exchange |
+| P0 | [[F:components/AppShell.jsx#1-137#7a8be281]] | Shared UI/auth | 137 | `7a8be281` | Auth gate, nav and session context |
+| P0 | [[F:components/ExpenseForm.jsx#1-123#5236cf5f]] | Shared UI | 123 | `5236cf5f` | Expense form and browser-local date |
+| P1 | [[F:components/ExpenseList.jsx#1-59#11675085]] | Shared UI | 59 | `11675085` | Responsive listing |
+| P2 | [[F:components/ModulePlaceholder.jsx#1-13#96ec4295]] | Shared UI | 13 | `96ec4295` | Placeholder screen |
+| P2 | [[F:components/PageHeader.jsx#1-8#42cefb29]] | Shared UI | 8 | `42cefb29` | Page heading |
+| P1 | [[F:components/QuickAdd.jsx#1-58#986de7b6]] | Shared UI | 58 | `986de7b6` | Preset expense controls |
+| P0 | [[F:components/SettingsProvider.jsx#1-58#1d5ebdb7]] | Shared state | 58 | `1d5ebdb7` | Runtime settings context |
+| P1 | [[F:components/ui/index.jsx#1-104#577ca48c]] | Shared UI | 104 | `577ca48c` | UI primitives |
+| P0 | [[F:lib/authGuard.js#1-20#dcf859f3]] | Auth helper | 20 | `dcf859f3` | Allowlist membership check |
+| P0 | [[F:lib/budgetEngine.js#1-121#66522126]] | Domain helper | 121 | `66522126` | Actuals and budget math |
+| P1 | [[F:lib/categoryUtils.js#1-63#67b1bd5f]] | Domain helper | 63 | `67b1bd5f` | Category normalization/group labels |
+| P0 | [[F:lib/mandateSchedule.js#1-58#c2f03d6f]] | Domain helper | 58 | `c2f03d6f` | Recurrence dates and commitments |
+| P0 | [[F:lib/masterData.js#1-59#9f08cec8]] | Config helper | 59 | `9f08cec8` | Config import, defaults and navigation |
+| P0 | [[F:lib/routeContext.js#1-33#a1c163b8]] | API helper | 33 | `a1c163b8` | Member context/settings/JSON response |
+| P1 | [[F:lib/supabase/client.js#1-17#1d9ee770]] | Integration | 17 | `1d9ee770` | Memoized browser client |
+| P1 | [[F:lib/supabase/server.js#1-25#34e3aa44]] | Integration | 25 | `34e3aa44` | Cookie-bound server client |
+| P0 | [[F:lib/validateExpense.js#1-52#1a275958]] | Validation | 52 | `1a275958` | Expense normalization/validation |
+| P0 | [[F:lib/validateMandate.js#1-83#40d208f4]] | Validation | 83 | `40d208f4` | Mandate normalization/validation |
+| P0 | [[F:supabase/migrations/20261201120914_001_core_expenses.sql#1-194#634b356b]] | Schema | 194 | `634b356b` | Membership, expenses, presets, settings |
+| P0 | [[F:supabase/migrations/20261202080123_subscriptions_and_budgets.sql#1-133#17636998]] | Schema | 133 | `17636998` | Mandates, budgets, source constraint |
+| P1 | [[F:tests/responsive.spec.js#1-115#1f7eee22]] | Tests | 115 | `1f7eee22` | Mocked API responsive/UI coverage |
+| P1 | [[F:package.json#1-29#738b599f]] | Build config | 29 | `738b599f` | Scripts and dependencies |
+| P1 | [[F:next.config.mjs#1-6#8b2615fa]] | Build config | 6 | `8b2615fa` | Next.js config |
+| P1 | [[F:playwright.config.js#1-16#f5bb0e9f]] | Test config | 16 | `f5bb0e9f` | Builds and serves app for browser tests |
+| P2 | [[F:docker-compose.yml#1-22#4ba73907]] | Dev infra | 22 | `4ba73907` | Development web container |
+| P2 | [[F:Dockerfile.dev#1-26#2b9103bc]] | Dev infra | 26 | `2b9103bc` | Node 22 development image |
+| P1 | [[F:supabase/config.toml#1-415#3d8a19f0]] | Supabase config | 415 | `3d8a19f0` | Local Supabase settings |
+| P2 | [[F:jsconfig.json#1-1#56288d17]] | Build config | 1 | `56288d17` | `@/*` root alias |
+| P1 | [[F:.env.example#1-2#1741e811]] | Environment | 2 | `1741e811` | Public Supabase env placeholders |
+| P1 | [[F:.github/workflows/ci.yaml#1-52#e0898f2e]] | CI | 52 | `e0898f2e` | Migration verification and deploy |
+| P1 | [[F:.github/workflows/production.yaml#1-22#592fee71]] | Deployment | 22 | `592fee71` | Manual production migration push |
+| P1 | [[F:.github/workflows/staging,yaml#1-26#22077f01]] | Deployment | 26 | `22077f01` | Develop-branch staging migration push |
+
+`supabase/migrations/20261127061212_20261126000000_init_ecommerce.sql` is a tracked empty placeholder and is not included in the 50-file priority index. `README.md` and `requirements.txt` are tracked setup/support files but are not runtime modules. `config/household.config.json` is present locally but is ignored, excluded from the tracked index, and its values are intentionally not copied here.
+
+### ASSUMPTIONS
+
+| Assumption | Confidence | Evidence / qualification |
+|---|---|---|
+| Intended users are members of one shared household, possibly represented by multiple household ids in the DB model. | High | Allowlist membership model, settings UI terminology and app product copy. |
+| Supabase custom schema must be selected through `DB_SCHEMA`/`NEXT_PUBLIC_DB_SCHEMA` for the migrations' `household_expenses` tables. | High | SQL creates that schema; clients default to `public` unless configured. |
+| Budget source sheets are expected to contain recognizable date/category/subcategory/amount columns, with aliases accepted by `pickField()`. | High | Spreadsheet parser code; no formal uploaded file specification exists. |
+| The ignored local config is supplied outside Git for a developer/build environment. | Medium | File is present and ignored in this workspace; no tracked provisioning mechanism is present. |
+| Placeholder assistant and reconciliation screens are future extension points rather than intentional full implementations. | High | Both pages render `ModulePlaceholder` only. |
+
+### STATE BLOCK
+
+```text
+INDEX_VERSION: 2026-12-03.1
+PHASE_STATUS:
+  Phase 1 - initial context scan: complete
+  Phase 2 - architecture and data flows: complete
+  Phase 3 - features, APIs, schema and interactions: complete
+  Phase 4 - gotchas, operational and security boundaries: complete
+  Phase 5 - technical reference and glossary: complete
+  Phase 6 - assembled master knowledge document: complete
+FILE_MAP_SUMMARY: prioritized 50 tracked source/config/schema/test/deployment files indexed above; dependencies and ignored household configuration excluded.
+OPEN_QUESTIONS:
+  - Which external process provisions config/household.config.json in clean CI/deploy environments?
+  - Is the copied app/api/v1/subscriptions/[id]/route.js intentionally retained for compatibility or should it be replaced/removed?
+  - Should settings remain globally shared and editable by every authenticated Supabase user, or be household/admin scoped?
+  - What exact spreadsheet columns, maximum upload size and intended behavior for unparseable dates should be a supported public contract?
+KNOWN_RISKS:
+  - Manual expense POST fails at runtime due to a stray identifier.
+  - Settings authorization/RLS is broader than the household allowlist boundary.
+  - Ignored required config can be absent from clean checkout/build environments.
+  - Subscription item path is misrouted; generation upload and export have no explicit size/row caps.
+  - Current CI does not run the Next.js build or Playwright tests.
+GLOSSARY_DELTA:
+  - household_id: allowlist-derived partition key enforced in feature API predicates and RLS.
+  - mandate: recurring subscription/EMI/rental metadata; not an automated payment instruction.
+  - quick-add template: household preset used to create a one-time expense row.
+  - budget draft: generated in-memory suggestion requiring user review and explicit persistence.
+  - monthly_equivalent: mandate amount divided by its billing-cycle month count.
+DECISIONS_AND_FINDINGS:
+  - Described observable current behavior; did not present planned/placeholder behavior as implemented.
+  - Recorded the manual POST bug and permissive settings boundary as documentation findings, without changing application code.
+  - Kept local household-specific values out of the committed documentation.
+NEXT_STEPS:
+  - Provision the required local config during environment setup.
+  - Address the listed runtime/auth gaps with focused implementation and tests.
+  - Recompute source anchors whenever indexed files change.
+```
