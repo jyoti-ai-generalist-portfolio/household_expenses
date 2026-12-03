@@ -1,0 +1,95 @@
+{
+  "currency": {
+    "code": "INR",
+    "symbol": "₹",
+    "locale": "en-IN"
+  },
+  "categories": {
+    "Housing & Utilities": [
+      "Rent & Club Fees",
+      "Society Maintenance",
+      "Property Tax",
+      "Electricity",
+      "Piped Gas",
+      "Internet & Mobile",
+      "Moving & Relocation",
+      "Home Repairs & Appliances"
+    ],
+    "Domestic Help & Services": [
+      "Regular Maid",
+      "On-Demand Help (UC/Pronto)",
+      "Dhobi & Dry Cleaning",
+      "Car Cleaner",
+      "Newspaper"
+    ],
+    "Groceries & Daily Needs": [
+      "Supermarket & Kirana",
+      "Quick Commerce (Instamart/Blinkit)",
+      "Milk & Dairy"
+    ],
+    "Food & Dining Out": [
+      "Dining Out & Cafes",
+      "Food Delivery",
+      "Movies & Outings"
+    ],
+    "Health & Medical": [
+      "Doctor Consultations & Physio",
+      "Diagnostics & Lab Tests",
+      "Medicines & Pharmacy",
+      "Dental & Optical"
+    ],
+    "Personal Care & Grooming": [
+      "Salon, Haircut & Waxing",
+      "Skincare & Cosmetics"
+    ],
+    "Shopping & Lifestyle": [
+      "Apparel & Footwear",
+      "Electronics & Gadgets",
+      "Home Decor & Furnishings"
+    ],
+    "Transport & Vehicle": [
+      "Local Commute (Auto/Cab/Metro)",
+      "Fuel & FASTag",
+      "Car Maintenance & Repairs"
+    ],
+    "Travel & Outstation": [
+      "Intercity Work/Family Travel",
+      "Vacations & Leisure"
+    ],
+    "Family & Gifting": [
+      "Gifts & Festivals",
+      "Temple & Charitable Donations"
+    ],
+    "Subscriptions & Financial": [
+      "OTT & Digital Subscriptions",
+      "Appliance Rentals (Furlenco)",
+      "Fitness & Wellness EMIs",
+      "Bank Charges, Locker & CA Fees"
+    ],
+    "Wealth & Protection": [
+      "Life & Health Insurance",
+      "Long-Term Investments (PPF/ULIP)",
+      "Active Trading Capital",
+      "Vehicle Insurance"
+    ]
+  },
+  "properties": [
+    "General / Travel"
+  ],
+  "paymentModes": [
+    "Gpay",
+    "Bank Transfer / NEFT",
+    "Amazon Pay Wallet",
+    "Cash"
+  ],
+  "familyMembers": [
+    "Household / Common",
+    "ABC",
+    "DEF",
+   ],
+  "defaults": {
+    "payment_mode": "Gpay",
+    "paid_for": "Household / Common",
+    "property_location": "General/Travel"
+  }
+}
