@@ -9,6 +9,8 @@ import { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles, MoreHo
 import { NAV_ITEMS } from '@/lib/masterData';
 import { createClient } from '@/lib/supabase/client';
 import { Button, Skeleton, Modal } from '@/components/ui';
+import { ChatProvider } from '@/components/chat/ChatProvider';
+import ChatLauncher from '@/components/chat/ChatLauncher';
 
 const ICONS = { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles };
 const SessionContext = createContext(null);
@@ -80,6 +82,7 @@ export default function AppShell({ children }) {
   return (
     <SettingsProvider>
     <SessionContext.Provider value={{ ...state, signOut }}>
+      <ChatProvider>
       <div className="shell">
         <aside className="sidebar" aria-label="Primary">
           <div className="brand"><Wallet size={22} aria-hidden="true" /><span className="brand-text">Household Ledger</span></div>
@@ -131,6 +134,8 @@ export default function AppShell({ children }) {
           </Modal>
         )}
       </div>
+      <ChatLauncher />
+      </ChatProvider>
     </SessionContext.Provider>
     </SettingsProvider>
   );

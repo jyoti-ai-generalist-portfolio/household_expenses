@@ -67,7 +67,7 @@ export async function POST(request) {
       { status: 422 }
     );
   }
-  s
+  
   const { data, error } = await supabase
     .from('expenses')
     .insert({ ...value, household_id: member.household_id, source_type: 'manual', created_by: user.id })
