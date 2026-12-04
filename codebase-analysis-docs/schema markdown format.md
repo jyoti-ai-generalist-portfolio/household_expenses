@@ -112,6 +112,41 @@
 | `notes` | `text` |  Nullable |
 | `updated_at` | `timestamptz` |  |
 
+## Table `ai_chat_usage_logs`
+
+Privacy-preserving, per-attempt analytics log for AI Assistant usage. Stores metadata and LLM token counts only; never stores prompts, responses, or PII.
+
+### Columns
+
+| Name | Type | Constraints |
+|------|------|-------------|
+| `id` | `uuid` | Primary |
+| `household_id` | `uuid` |  |
+| `user_id` | `uuid` |  Nullable |
+| `member_id` | `uuid` |  Nullable |
+| `chat_id` | `uuid` |  |
+| `request_id` | `uuid` |  |
+| `turn_number` | `int4` |  |
+| `attempt_number` | `int2` |  |
+| `response_source` | `text` |  |
+| `route_used` | `text` |  |
+| `attempt_status` | `text` |  |
+| `query_intent` | `text` |  Nullable |
+| `requested_tier` | `int2` |  Nullable |
+| `llm_provider` | `text` |  Nullable |
+| `model_used` | `text` |  Nullable |
+| `is_fallback_attempt` | `bool` |  |
+| `fallback_from_provider` | `text` |  Nullable |
+| `fallback_reason` | `text` |  Nullable |
+| `error_kind` | `text` |  Nullable |
+| `http_status` | `int2` |  Nullable |
+| `prompt_tokens` | `int4` |  Nullable |
+| `completion_tokens` | `int4` |  Nullable |
+| `total_tokens` | `int4` |  Nullable |
+| `token_count_source` | `text` |  Nullable |
+| `latency_ms` | `int4` |  Nullable |
+| `created_at` | `timestamptz` |  |
+
 ## RLS Policies
 
 ### `authorized_members`
@@ -149,6 +184,14 @@
 | `admins insert settings` | INSERT | authenticated | PERMISSIVE | — | `household_expenses.is_household_admin(household_id)` |
 | `admins update settings` | UPDATE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | `household_expenses.is_household_admin(household_id)` |
 | `admins delete settings` | DELETE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | — |
+
+### `ai_chat_usage_logs`
+
+| Policy | Command | Roles | Action | USING | WITH CHECK |
+|--------|---------|-------|--------|-------|------------|
+| `members insert own chat usage logs` | INSERT | authenticated | PERMISSIVE | — | `(household_expenses.is_household_member(household_id) AND (user_id = auth.uid()) AND ((member_id IS NULL) OR (EXISTS ( SELECT 1    FROM household_expenses.authorized_members m   WHERE ((m.id = ai_chat_usage_logs.member_id) AND (m.household_id = ai_chat_usage_logs.household_id) AND (lower(m.email) = lower(COALESCE((auth.jwt() ->> 'email'::text), ''::text))))))))` |
+| `admins read household chat usage logs` | SELECT | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | — |
+| `admins delete household chat usage logs` | DELETE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | — |
 
 ### `recurring_mandates`
 

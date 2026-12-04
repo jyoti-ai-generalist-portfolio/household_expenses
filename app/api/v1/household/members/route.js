@@ -2,6 +2,7 @@
 
 import { NextResponse } from 'next/server';
 import { requireMember, requireAdmin } from '@/lib/authGuard';
+import { syncMemberDirectory } from '@/lib/controlPlane';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,6 +73,34 @@ export async function POST(request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    // Sync to Control-Plane routing directory so this member can log in via the common Vercel app
+    try {
+      await syncMemberDirectory({
+        householdId: member.household_id,
+        email: created.email,
+        role: created.role,
+        action: 'upsert',
+      });
+    } catch (syncErr) {
+      // Roll back tenant allowlist insert to avoid inconsistent state
+      await supabase
+        .from('authorized_members')
+        .delete()
+        .eq('id', created.id)
+        .eq('household_id', member.household_id);
+      console.error('[members POST] Control-Plane directory sync failed:', syncErr);
+      const status = syncErr?.code === 'EMAIL_BELONGS_TO_OTHER_HOUSEHOLD' ? 409 : 500;
+      return NextResponse.json(
+        {
+          error:
+            status === 409
+              ? 'This email is already registered with another household.'
+              : 'Failed to register member in login directory. Please retry.',
+        },
+        { status }
+      );
+    }
+
     return NextResponse.json({ member: created }, { status: 201 });
   } catch {
     return NextResponse.json({ error: 'Failed to add household member' }, { status: 500 });
@@ -126,6 +155,18 @@ export async function PATCH(request) {
       .single();
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    try {
+      await syncMemberDirectory({
+        householdId: member.household_id,
+        email: updated.email,
+        role: updated.role,
+        action: 'upsert',
+      });
+    } catch (syncErr) {
+      console.error('[members PATCH] Control-Plane directory sync failed:', syncErr);
+    }
+
     return NextResponse.json({ member: updated });
   } catch {
     return NextResponse.json({ error: 'Failed to update member role' }, { status: 500 });
@@ -184,6 +225,17 @@ export async function DELETE(request) {
       .eq('household_id', member.household_id);
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+    try {
+      await syncMemberDirectory({
+        householdId: member.household_id,
+        email: target.email,
+        action: 'delete',
+      });
+    } catch (syncErr) {
+      console.error('[members DELETE] Control-Plane directory sync failed:', syncErr);
+    }
+
     return NextResponse.json({ deleted: true, id });
   } catch {
     return NextResponse.json({ error: 'Failed to remove household member' }, { status: 500 });

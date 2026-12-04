@@ -1,12 +1,13 @@
 // POST /api/v1/chat -> { answer, routeUsed, modelUsed, responseSource, failover, dataSnapshot, chatId, usage }
-// Authenticates via lib/authGuard.js, routes query through lib/aiRouter.js,
-// and logs per-attempt metadata-only analytics (user/member, chat, provider/model, tokens).
+// Authenticates via lib/authGuard.js, resolves per-household BYO LLM keys via lib/llmConfigResolver.js,
+// routes query through lib/aiRouter.js, and logs per-attempt metadata-only analytics.
 // NEVER stores prompts, assistant responses, conversation history, or personal information.
 import crypto from 'node:crypto';
 import { requireMember } from '@/lib/authGuard';
 import { getSettings, json } from '@/lib/routeContext';
 import { answerQuestion } from '@/lib/aiRouter';
 import { recordChatUsage, resolveChatId } from '@/lib/chatUsageLogger';
+import { resolveHouseholdLlmConfig } from '@/lib/llmConfigResolver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,15 +64,24 @@ export async function POST(request) {
   const chatId = resolveChatId(body?.chatId);
   const requestId = crypto.randomUUID();
   const clientTurn = Number(body?.turnNumber);
-  const turnNumber = Number.isInteger(clientTurn) && clientTurn >= 1
-    ? clientTurn
-    : Math.floor(history.length / 2) + 1;
+  const turnNumber =
+    Number.isInteger(clientTurn) && clientTurn >= 1
+      ? clientTurn
+      : Math.floor(history.length / 2) + 1;
 
   let settings = null;
   try {
     settings = await getSettings(supabase, householdId);
   } catch {
     /* falls back to static master data */
+  }
+
+  // Resolve decrypted BYO LLM configuration for this household (server-only)
+  let llmConfig = null;
+  try {
+    llmConfig = await resolveHouseholdLlmConfig(householdId);
+  } catch (err) {
+    console.error('[chat] failed to load BYO LLM config:', err?.message);
   }
 
   try {
@@ -81,6 +91,7 @@ export async function POST(request) {
       settings,
       message,
       history,
+      llmConfig,
     });
 
     const memberId = await resolveMemberId(supabase, member);

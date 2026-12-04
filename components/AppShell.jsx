@@ -1,13 +1,21 @@
 'use client';
 
-// Add this import at the top of components/AppShell.jsx:
-import { SettingsProvider } from '@/components/SettingsProvider'
+import { SettingsProvider } from '@/components/SettingsProvider';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles, MoreHorizontal, UserCircle, Wallet } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Receipt,
+  Repeat,
+  PiggyBank,
+  Landmark,
+  Sparkles,
+  MoreHorizontal,
+  UserCircle,
+  Wallet,
+} from 'lucide-react';
 import { NAV_ITEMS } from '@/lib/masterData';
-import { createClient } from '@/lib/supabase/client';
 import { Button, Skeleton, Modal } from '@/components/ui';
 import { ChatProvider } from '@/components/chat/ChatProvider';
 import ChatLauncher from '@/components/chat/ChatLauncher';
@@ -18,23 +26,107 @@ export const useSession = () => useContext(SessionContext);
 
 const isActive = (pathname, href) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
 
+const AUTH_ERROR_MESSAGES = {
+  missing_context: 'Your sign-in session expired. Please enter your email and try again.',
+  tenant_inactive: 'This household is currently inactive. Contact the platform administrator.',
+  oauth_exchange_failed: 'Google sign-in could not be completed. Please try again.',
+  not_authorized: 'That Google account is not authorized for the selected household.',
+};
+
 function SignIn({ notice }) {
+  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const signIn = async () => {
+  const [error, setError] = useState(notice || '');
+
+  useEffect(() => {
+    if (notice) setError(notice);
+  }, [notice]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('auth_error');
+    if (code) {
+      setError(AUTH_ERROR_MESSAGES[code] || 'Sign-in failed. Please try again.');
+      params.delete('auth_error');
+      const next = params.toString()
+        ? `${window.location.pathname}?${params.toString()}`
+        : window.location.pathname;
+      window.history.replaceState({}, '', next);
+    }
+  }, []);
+
+  const signIn = async (e) => {
+    e.preventDefault();
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) {
+      setError('Please enter your registered Google email address.');
+      return;
+    }
+
     setBusy(true);
-    await createClient().auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
-    });
+    setError('');
+
+    try {
+      const res = await fetch('/api/auth/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalized }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data?.url) {
+        setError(data?.error || 'Unable to start Google sign-in. Check your email and retry.');
+        setBusy(false);
+        return;
+      }
+
+      window.location.assign(data.url);
+    } catch {
+      setError('Couldn’t reach the server. Check your connection and retry.');
+      setBusy(false);
+    }
   };
+
   return (
     <main className="gate">
       <div className="gate-card">
-        <div className="brand brand-lg"><Wallet size={28} aria-hidden="true" /><span>Household Ledger</span></div>
+        <div className="brand brand-lg">
+          <Wallet size={28} aria-hidden="true" />
+          <span>Household Ledger</span>
+        </div>
         <h1>Sign in to your household</h1>
-        <p className="muted">Only Google accounts on the household allowlist can open this app.</p>
-        {notice && <p className="field-error" role="alert">{notice}</p>}
-        <Button onClick={signIn} loading={busy} size="lg" className="btn-block">Continue with Google</Button>
+        <p className="muted">
+          Enter your registered Google email to connect to your household’s private database.
+        </p>
+        <form onSubmit={signIn} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <input
+            id="household-email"
+            type="email"
+            required
+            autoComplete="email"
+            placeholder="you@gmail.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={busy}
+            style={{
+              width: '100%',
+              fontSize: '16px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--border, #d1d5db)',
+              background: 'var(--surface, #ffffff)',
+              color: 'inherit',
+            }}
+          />
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+          <Button type="submit" loading={busy} size="lg" className="btn-block">
+            {busy ? 'Connecting to household…' : 'Continue with Google'}
+          </Button>
+        </form>
       </div>
     </main>
   );
@@ -46,10 +138,18 @@ function Blocked({ email, onSignOut }) {
       <div className="gate-card" role="alert">
         <h1>This account doesn’t have access</h1>
         <p className="muted">
-          {email ? <><strong>{email}</strong> isn’t on the household allowlist.</> : 'This Google account isn’t on the household allowlist.'}{' '}
+          {email ? (
+            <>
+              <strong>{email}</strong> isn’t on the household allowlist.
+            </>
+          ) : (
+            'This Google account isn’t on the household allowlist.'
+          )}{' '}
           Ask an admin to add it, or sign in with a different account.
         </p>
-        <Button variant="secondary" onClick={onSignOut} size="lg" className="btn-block">Sign out</Button>
+        <Button variant="secondary" onClick={onSignOut} size="lg" className="btn-block">
+          Sign out
+        </Button>
       </div>
     </main>
   );
@@ -76,27 +176,43 @@ export default function AppShell({ children }) {
         setState({ status: 'signed-out' });
       }
     } catch {
-      setState({ status: 'signed-out', notice: 'Couldn’t reach the server. Check your connection and retry.' });
+      setState({
+        status: 'signed-out',
+        notice: 'Couldn’t reach the server. Check your connection and retry.',
+      });
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
   useEffect(() => setMoreOpen(false), [pathname]);
 
   const signOut = async () => {
-    await createClient().auth.signOut();
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      /* ignore network errors during local state reset */
+    }
     setState({ status: 'signed-out' });
   };
 
   if (state.status === 'loading') {
-    return <div className="boot" aria-busy="true"><Skeleton h={28} w={180} /><Skeleton h={120} /><Skeleton h={120} /></div>;
+    return (
+      <div className="boot" aria-busy="true">
+        <Skeleton h={28} w={180} />
+        <Skeleton h={120} />
+        <Skeleton h={120} />
+      </div>
+    );
   }
   if (state.status === 'signed-out') return <SignIn notice={state.notice} />;
   if (state.status === 'blocked') return <Blocked email={state.email} onSignOut={signOut} />;
 
   const bottom = NAV_ITEMS.filter((n) => n.mobile === 'bottom');
   const more = NAV_ITEMS.filter((n) => n.mobile === 'more');
-  const moreActive = more.some((n) => isActive(pathname, n.href)) || pathname.startsWith('/account');
+  const moreActive =
+    more.some((n) => isActive(pathname, n.href)) || pathname.startsWith('/account');
   const current = NAV_ITEMS.find((n) => isActive(pathname, n.href));
 
   return (
@@ -105,13 +221,23 @@ export default function AppShell({ children }) {
         <ChatProvider>
           <div className="shell">
             <aside className="sidebar" aria-label="Primary">
-              <div className="brand"><Wallet size={22} aria-hidden="true" /><span className="brand-text">Household Ledger</span></div>
+              <div className="brand">
+                <Wallet size={22} aria-hidden="true" />
+                <span className="brand-text">Household Ledger</span>
+              </div>
               <nav>
                 {NAV_ITEMS.map(({ key, label, href, icon }) => {
                   const Icon = ICONS[icon];
                   return (
-                    <Link key={key} href={href} className="nav-link" aria-current={isActive(pathname, href) ? 'page' : undefined} title={label}>
-                      <Icon size={20} aria-hidden="true" /><span className="nav-label">{label}</span>
+                    <Link
+                      key={key}
+                      href={href}
+                      className="nav-link"
+                      aria-current={isActive(pathname, href) ? 'page' : undefined}
+                      title={label}
+                    >
+                      <Icon size={20} aria-hidden="true" />
+                      <span className="nav-label">{label}</span>
                     </Link>
                   );
                 })}
@@ -137,20 +263,35 @@ export default function AppShell({ children }) {
                   <span>{current?.label ?? (state.isAdmin ? 'Account & Admin' : 'Account')}</span>
                 </div>
               </header>
-              <main className="page" id="main">{children}</main>
+              <main className="page" id="main">
+                {children}
+              </main>
             </div>
 
             <nav className="bottomnav" aria-label="Primary">
               {bottom.map(({ key, label, href, icon }) => {
                 const Icon = ICONS[icon];
                 return (
-                  <Link key={key} href={href} className="bn-link" aria-current={isActive(pathname, href) ? 'page' : undefined}>
-                    <Icon size={22} aria-hidden="true" /><span>{label.replace('Daily ', '')}</span>
+                  <Link
+                    key={key}
+                    href={href}
+                    className="bn-link"
+                    aria-current={isActive(pathname, href) ? 'page' : undefined}
+                  >
+                    <Icon size={22} aria-hidden="true" />
+                    <span>{label.replace('Daily ', '')}</span>
                   </Link>
                 );
               })}
-              <button type="button" className="bn-link" aria-current={moreActive ? 'page' : undefined} aria-haspopup="dialog" onClick={() => setMoreOpen(true)}>
-                <MoreHorizontal size={22} aria-hidden="true" /><span>More</span>
+              <button
+                type="button"
+                className="bn-link"
+                aria-current={moreActive ? 'page' : undefined}
+                aria-haspopup="dialog"
+                onClick={() => setMoreOpen(true)}
+              >
+                <MoreHorizontal size={22} aria-hidden="true" />
+                <span>More</span>
               </button>
             </nav>
 
@@ -159,7 +300,14 @@ export default function AppShell({ children }) {
                 <ul className="more-list">
                   {more.map(({ key, label, href, icon }) => {
                     const Icon = ICONS[icon];
-                    return <li key={key}><Link href={href} className="more-link"><Icon size={20} aria-hidden="true" />{label}</Link></li>;
+                    return (
+                      <li key={key}>
+                        <Link href={href} className="more-link">
+                          <Icon size={20} aria-hidden="true" />
+                          {label}
+                        </Link>
+                      </li>
+                    );
                   })}
                   <li>
                     <Link href="/account" className="more-link">

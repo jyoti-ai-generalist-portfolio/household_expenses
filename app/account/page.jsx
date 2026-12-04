@@ -12,9 +12,25 @@ import { Badge, Button, Card } from '@/components/ui';
 import PageHeader from '@/components/PageHeader';
 import { useSession } from '@/components/AppShell';
 // added for admin
-import { RotateCcw, Shield, Trash2, UserPlus, Users } from 'lucide-react';
+import { RotateCcw, Shield, Sparkles, Trash2, UserPlus, Users } from 'lucide-react';
 import { Alert, Modal } from '@/components/ui';
 // added for admin
+
+const LLM_PROVIDERS = [
+  { value: 'gemini', label: 'Google Gemini' },
+  { value: 'groq', label: 'Groq (OpenAI-compatible)' },
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'anthropic', label: 'Anthropic Claude' },
+];
+
+const LLM_MODEL_HINTS = {
+  gemini: 'gemini-2.5-flash-lite',
+  groq: 'openai/gpt-oss-120b',
+  openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-latest',
+};
 
 function TagListEditor({
   title,
@@ -155,6 +171,29 @@ export default function AccountPage() {
   const [addingMember, setAddingMember] = useState(false);
   const [memberBusyId, setMemberBusyId] = useState('');
   const [memberStatus, setMemberStatus] = useState({ type: '', message: '' });
+
+  // BYO LLM settings (admin-only, keys encrypted server-side)
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [llmSaving, setLlmSaving] = useState(false);
+  const [llmStatus, setLlmStatus] = useState({ type: '', message: '' });
+  const [llmMeta, setLlmMeta] = useState({
+    hasLlm1Key: false,
+    llm1KeyPreview: null,
+    hasLlm2Key: false,
+    llm2KeyPreview: null,
+  });
+  const [llmForm, setLlmForm] = useState({
+    llm1Provider: 'gemini',
+    llm1Model: 'gemini-2.5-flash-lite',
+    llm1ApiKey: '',
+    clearLlm1Key: false,
+    llm2Provider: '',
+    llm2Model: '',
+    llm2ApiKey: '',
+    clearLlm2Key: false,
+    llmTimeoutMs: 12000,
+    aiSendMerchants: false,
+  });
   // added for admin
 
   useEffect(() => {
@@ -237,6 +276,137 @@ export default function AccountPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+
+    const loadLlmSettings = async () => {
+      setLlmLoading(true);
+      try {
+        const response = await fetch('/api/v1/settings/llm', { cache: 'no-store' });
+        const data = await response.json();
+        if (!cancelled) {
+          if (!response.ok || data.error) {
+            setLlmStatus({
+              type: 'error',
+              message: data.error || 'Failed to load AI / LLM settings.',
+            });
+          } else if (data.config) {
+            const c = data.config;
+            setLlmMeta({
+              hasLlm1Key: Boolean(c.hasLlm1Key),
+              llm1KeyPreview: c.llm1KeyPreview || null,
+              hasLlm2Key: Boolean(c.hasLlm2Key),
+              llm2KeyPreview: c.llm2KeyPreview || null,
+            });
+            setLlmForm({
+              llm1Provider: c.llm1Provider || 'gemini',
+              llm1Model: c.llm1Model || 'gemini-2.5-flash-lite',
+              llm1ApiKey: '',
+              clearLlm1Key: false,
+              llm2Provider: c.llm2Provider || '',
+              llm2Model: c.llm2Model || '',
+              llm2ApiKey: '',
+              clearLlm2Key: false,
+              llmTimeoutMs: c.llmTimeoutMs ?? 12000,
+              aiSendMerchants: Boolean(c.aiSendMerchants),
+            });
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setLlmStatus({
+            type: 'error',
+            message: error.message || 'Failed to load AI / LLM settings.',
+          });
+        }
+      } finally {
+        if (!cancelled) setLlmLoading(false);
+      }
+    };
+
+    loadLlmSettings();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
+  const handleSaveLlm = async (event) => {
+    event.preventDefault();
+    if (!isAdmin || llmSaving) return;
+
+    setLlmSaving(true);
+    setLlmStatus({ type: '', message: '' });
+
+    try {
+      const payload = {
+        llm1Provider: llmForm.llm1Provider,
+        llm1Model: llmForm.llm1Model.trim(),
+        llm2Provider: llmForm.llm2Provider || null,
+        llm2Model: llmForm.llm2Provider ? llmForm.llm2Model.trim() : null,
+        llmTimeoutMs: Number(llmForm.llmTimeoutMs) || 12000,
+        aiSendMerchants: Boolean(llmForm.aiSendMerchants),
+      };
+
+      // Only send API key fields when setting a new key or explicitly clearing an existing key
+      if (llmForm.clearLlm1Key) {
+        payload.llm1ApiKey = '';
+      } else if (llmForm.llm1ApiKey.trim()) {
+        payload.llm1ApiKey = llmForm.llm1ApiKey.trim();
+      }
+
+      if (llmForm.clearLlm2Key || !llmForm.llm2Provider) {
+        payload.llm2ApiKey = '';
+      } else if (llmForm.llm2ApiKey.trim()) {
+        payload.llm2ApiKey = llmForm.llm2ApiKey.trim();
+      }
+
+      const response = await fetch('/api/v1/settings/llm', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+
+      if (!response.ok || data.error) {
+        throw new Error(data.error || 'Failed to save AI / LLM settings.');
+      }
+
+      const c = data.config;
+      setLlmMeta({
+        hasLlm1Key: Boolean(c.hasLlm1Key),
+        llm1KeyPreview: c.llm1KeyPreview || null,
+        hasLlm2Key: Boolean(c.hasLlm2Key),
+        llm2KeyPreview: c.llm2KeyPreview || null,
+      });
+      setLlmForm((prev) => ({
+        ...prev,
+        llm1Provider: c.llm1Provider || 'gemini',
+        llm1Model: c.llm1Model || '',
+        llm1ApiKey: '',
+        clearLlm1Key: false,
+        llm2Provider: c.llm2Provider || '',
+        llm2Model: c.llm2Model || '',
+        llm2ApiKey: '',
+        clearLlm2Key: false,
+        llmTimeoutMs: c.llmTimeoutMs ?? 12000,
+        aiSendMerchants: Boolean(c.aiSendMerchants),
+      }));
+      setLlmStatus({
+        type: 'success',
+        message: 'AI / LLM settings encrypted and saved for your household.',
+      });
+    } catch (error) {
+      setLlmStatus({
+        type: 'error',
+        message: error.message || 'Failed to save AI / LLM settings.',
+      });
+    } finally {
+      setLlmSaving(false);
+    }
+  };
   // added for admin
 
   const handleSave = async () => {
@@ -779,6 +949,421 @@ export default function AccountPage() {
         </Card>
       </div>
       {/* added for admin */}
+
+      {isAdmin && (
+        <div style={{ marginTop: '2rem' }}>
+          <div style={{ marginBottom: '0.75rem' }}>
+            <h2
+              style={{
+                fontSize: '1.125rem',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+              }}
+            >
+              <Sparkles size={18} aria-hidden="true" />
+              AI / LLM Settings (Bring Your Own API Keys)
+            </h2>
+            <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>
+              Configure your household’s own Primary and optional Failover LLM keys. Keys are
+              encrypted at rest (AES-256-GCM) and never sent back to browsers. Direct DB queries
+              work with 0 LLM tokens even without API keys.
+            </p>
+          </div>
+
+          {llmStatus.message && (
+            <div style={{ marginBottom: '0.75rem' }}>
+              <Alert
+                tone={llmStatus.type === 'success' ? 'success' : 'error'}
+                onClose={() => setLlmStatus({ type: '', message: '' })}
+              >
+                {llmStatus.message}
+              </Alert>
+            </div>
+          )}
+
+          <Card>
+            {llmLoading ? (
+              <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>
+                Loading AI / LLM settings...
+              </p>
+            ) : (
+              <form onSubmit={handleSaveLlm} style={{ display: 'grid', gap: '1.25rem' }}>
+                {/* Primary LLM (#1) */}
+                <div
+                  style={{
+                    paddingBottom: '1rem',
+                    borderBottom: '1px solid #e5e7eb',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      marginBottom: '0.75rem',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <h3 style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+                      Primary LLM (#1)
+                    </h3>
+                    <Badge tone={llmMeta.hasLlm1Key ? 'success' : 'neutral'}>
+                      {llmMeta.hasLlm1Key
+                        ? `Saved (${llmMeta.llm1KeyPreview})`
+                        : 'Not configured'}
+                    </Badge>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div>
+                      <label
+                        htmlFor="llm1-provider"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        Provider
+                      </label>
+                      <select
+                        id="llm1-provider"
+                        value={llmForm.llm1Provider}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setLlmForm((prev) => ({
+                            ...prev,
+                            llm1Provider: next,
+                            llm1Model: LLM_MODEL_HINTS[next] || prev.llm1Model,
+                          }));
+                        }}
+                        style={selectStyle}
+                      >
+                        {LLM_PROVIDERS.map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="llm1-model"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        Model Name
+                      </label>
+                      <input
+                        id="llm1-model"
+                        type="text"
+                        required
+                        value={llmForm.llm1Model}
+                        onChange={(e) =>
+                          setLlmForm((prev) => ({ ...prev, llm1Model: e.target.value }))
+                        }
+                        placeholder={LLM_MODEL_HINTS[llmForm.llm1Provider] || 'gemini-2.5-flash-lite'}
+                        style={{ ...inputStyle, width: '100%', fontSize: '16px' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="llm1-key"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        API Key {llmMeta.hasLlm1Key ? '(leave blank to keep saved)' : ''}
+                      </label>
+                      <input
+                        id="llm1-key"
+                        type="password"
+                        autoComplete="new-password"
+                        disabled={llmForm.clearLlm1Key}
+                        value={llmForm.llm1ApiKey}
+                        onChange={(e) =>
+                          setLlmForm((prev) => ({ ...prev, llm1ApiKey: e.target.value }))
+                        }
+                        placeholder={
+                          llmMeta.hasLlm1Key
+                            ? `Saved ${llmMeta.llm1KeyPreview} — enter new key to replace`
+                            : 'Paste your API key'
+                        }
+                        style={{ ...inputStyle, width: '100%', fontSize: '16px' }}
+                      />
+                      {llmMeta.hasLlm1Key && (
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            fontSize: '0.75rem',
+                            marginTop: '0.375rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={llmForm.clearLlm1Key}
+                            onChange={(e) =>
+                              setLlmForm((prev) => ({
+                                ...prev,
+                                clearLlm1Key: e.target.checked,
+                                llm1ApiKey: e.target.checked ? '' : prev.llm1ApiKey,
+                              }))
+                            }
+                          />
+                          Remove saved Primary key on save
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Failover LLM (#2 — Optional) */}
+                <div
+                  style={{
+                    paddingBottom: '1rem',
+                    borderBottom: '1px solid #e5e7eb',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      marginBottom: '0.75rem',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <h3 style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+                      Failover LLM (#2 — Optional)
+                    </h3>
+                    <Badge tone={llmMeta.hasLlm2Key ? 'success' : 'neutral'}>
+                      {llmMeta.hasLlm2Key
+                        ? `Saved (${llmMeta.llm2KeyPreview})`
+                        : 'Disabled'}
+                    </Badge>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div>
+                      <label
+                        htmlFor="llm2-provider"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        Provider
+                      </label>
+                      <select
+                        id="llm2-provider"
+                        value={llmForm.llm2Provider}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setLlmForm((prev) => ({
+                            ...prev,
+                            llm2Provider: next,
+                            llm2Model: next ? LLM_MODEL_HINTS[next] || prev.llm2Model : '',
+                          }));
+                        }}
+                        style={selectStyle}
+                      >
+                        <option value="">None (disabled)</option>
+                        {LLM_PROVIDERS.map((p) => (
+                          <option key={p.value} value={p.value}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="llm2-model"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        Model Name
+                      </label>
+                      <input
+                        id="llm2-model"
+                        type="text"
+                        disabled={!llmForm.llm2Provider}
+                        value={llmForm.llm2Model}
+                        onChange={(e) =>
+                          setLlmForm((prev) => ({ ...prev, llm2Model: e.target.value }))
+                        }
+                        placeholder={
+                          llmForm.llm2Provider
+                            ? LLM_MODEL_HINTS[llmForm.llm2Provider] || 'Model name'
+                            : 'Select a provider first'
+                        }
+                        style={{ ...inputStyle, width: '100%', fontSize: '16px' }}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="llm2-key"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 500,
+                          marginBottom: '0.25rem',
+                        }}
+                      >
+                        API Key {llmMeta.hasLlm2Key ? '(leave blank to keep saved)' : ''}
+                      </label>
+                      <input
+                        id="llm2-key"
+                        type="password"
+                        autoComplete="new-password"
+                        disabled={!llmForm.llm2Provider || llmForm.clearLlm2Key}
+                        value={llmForm.llm2ApiKey}
+                        onChange={(e) =>
+                          setLlmForm((prev) => ({ ...prev, llm2ApiKey: e.target.value }))
+                        }
+                        placeholder={
+                          !llmForm.llm2Provider
+                            ? 'Select a provider first'
+                            : llmMeta.hasLlm2Key
+                              ? `Saved ${llmMeta.llm2KeyPreview} — enter new key to replace`
+                              : 'Paste failover API key'
+                        }
+                        style={{ ...inputStyle, width: '100%', fontSize: '16px' }}
+                      />
+                      {llmMeta.hasLlm2Key && llmForm.llm2Provider && (
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            fontSize: '0.75rem',
+                            marginTop: '0.375rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={llmForm.clearLlm2Key}
+                            onChange={(e) =>
+                              setLlmForm((prev) => ({
+                                ...prev,
+                                clearLlm2Key: e.target.checked,
+                                llm2ApiKey: e.target.checked ? '' : prev.llm2ApiKey,
+                              }))
+                            }
+                          />
+                          Remove saved Failover key on save
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Timeout & Privacy */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    gap: '0.75rem',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <label
+                      htmlFor="llm-timeout"
+                      style={{
+                        display: 'block',
+                        fontSize: '0.75rem',
+                        fontWeight: 500,
+                        marginBottom: '0.25rem',
+                      }}
+                    >
+                      Request Timeout (ms, 3000–60000)
+                    </label>
+                    <input
+                      id="llm-timeout"
+                      type="number"
+                      min={3000}
+                      max={60000}
+                      step={1000}
+                      value={llmForm.llmTimeoutMs}
+                      onChange={(e) =>
+                        setLlmForm((prev) => ({ ...prev, llmTimeoutMs: e.target.value }))
+                      }
+                      style={{ ...inputStyle, width: '100%', fontSize: '16px' }}
+                    />
+                  </div>
+
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      fontSize: '0.875rem',
+                      cursor: 'pointer',
+                      paddingTop: '1rem',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={llmForm.aiSendMerchants}
+                      onChange={(e) =>
+                        setLlmForm((prev) => ({
+                          ...prev,
+                          aiSendMerchants: e.target.checked,
+                        }))
+                      }
+                    />
+                    Include merchant &amp; service names in LLM prompts (unchecked = more private)
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <Button type="submit" icon={Save} loading={llmSaving}>
+                    {llmSaving ? 'Saving...' : 'Save AI / LLM Settings'}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </Card>
+        </div>
+      )}
 
       <div
         style={{

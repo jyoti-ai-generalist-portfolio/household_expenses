@@ -1,5 +1,8 @@
 import './globals.css';
 import AppShell from '@/components/AppShell';
+import { redirect } from 'next/navigation';
+
+
 
 export const metadata = {
   title: { default: 'Household Ledger', template: '%s · Household Ledger' },
