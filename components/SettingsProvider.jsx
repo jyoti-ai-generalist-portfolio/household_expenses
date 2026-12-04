@@ -1,24 +1,13 @@
 //components/SettingsProvider.jsx
 
 'use client';
-
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  CURRENCY,
-  CATEGORIES,
-  PROPERTIES,
-  PAYMENT_MODES,
-  FAMILY_MEMBERS,
-  DEFAULTS,
-} from '@/lib/masterData';
+import { DEFAULT_SETTINGS, CATEGORIES } from '@/lib/masterData';
 
 const FALLBACK_SETTINGS = {
-  currency: CURRENCY,
-  categories: CATEGORIES,
-  properties: PROPERTIES,
-  payment_modes: PAYMENT_MODES,
-  family_members: FAMILY_MEMBERS,
-  defaults: DEFAULTS,
+  ...DEFAULT_SETTINGS,
+  household_id: null,
+  is_customized: false,
 };
 
 const SettingsContext = createContext({
@@ -35,7 +24,14 @@ export function SettingsProvider({ children }) {
       const res = await fetch('/api/v1/settings', { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && !data.error) {
-        setSettings(data);
+        setSettings({
+          ...FALLBACK_SETTINGS,
+          ...data,
+          defaults: {
+            ...FALLBACK_SETTINGS.defaults,
+            ...(data.defaults || {}),
+          },
+        });
       }
     } catch {
       // Keep fallback settings if network fails
@@ -56,3 +52,4 @@ export function SettingsProvider({ children }) {
 }
 
 export const useSettings = () => useContext(SettingsContext);
+

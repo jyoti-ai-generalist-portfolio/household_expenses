@@ -1,4 +1,9 @@
 'use client';
+//readOnly={!isAdmin} to all three TagListEditor instances, 
+// disabled the default <select> dropdowns when !isAdmin, and conditionally 
+// rendered the Save/Reset buttons and category/sub-category add/remove controls
+//  only when isAdmin is true.
+
 import { useSettings } from '@/components/SettingsProvider';
 
 import { useEffect, useState } from 'react';
@@ -6,11 +11,23 @@ import { LogOut, Plus, Save, X } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui';
 import PageHeader from '@/components/PageHeader';
 import { useSession } from '@/components/AppShell';
+// added for admin
+import { RotateCcw, Shield, Trash2, UserPlus, Users } from 'lucide-react';
+import { Alert, Modal } from '@/components/ui';
+// added for admin
 
-function TagListEditor({ title, items = [], placeholder, onAdd, onRemove }) {
+function TagListEditor({
+  title,
+  items = [],
+  placeholder,
+  readOnly = false,
+  onAdd,
+  onRemove,
+}) {
   const [input, setInput] = useState('');
 
   const submit = () => {
+    if (readOnly) return;
     const value = input.trim();
 
     if (!value || items.includes(value)) return;
@@ -31,34 +48,36 @@ function TagListEditor({ title, items = [], placeholder, onAdd, onRemove }) {
         {title}
       </h3>
 
-      <div
-        style={{
-          display: 'flex',
-          gap: '0.5rem',
-          marginBottom: '0.75rem',
-        }}
-      >
-        <input
-          type="text"
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') submit();
-          }}
-          placeholder={placeholder}
+      {!readOnly && (
+        <div
           style={{
-            flex: 1,
-            minWidth: 0,
-            padding: '0.375rem 0.625rem',
-            borderRadius: '0.5rem',
-            border: '1px solid #d1d5db',
-            fontSize: '0.875rem',
+            display: 'flex',
+            gap: '0.5rem',
+            marginBottom: '0.75rem',
           }}
-        />
-        <Button variant="secondary" icon={Plus} onClick={submit}>
-          Add
-        </Button>
-      </div>
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') submit();
+            }}
+            placeholder={placeholder}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '0.375rem 0.625rem',
+              borderRadius: '0.5rem',
+              border: '1px solid #d1d5db',
+              fontSize: '0.875rem',
+            }}
+          />
+          <Button variant="secondary" icon={Plus} onClick={submit}>
+            Add
+          </Button>
+        </div>
+      )}
 
       <div
         style={{
@@ -67,37 +86,45 @@ function TagListEditor({ title, items = [], placeholder, onAdd, onRemove }) {
           gap: '0.5rem',
         }}
       >
-        {items.map((item) => (
-          <span
-            key={item}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.375rem',
-              padding: '0.25rem 0.625rem',
-              borderRadius: '9999px',
-              fontSize: '0.75rem',
-              backgroundColor: '#f3f4f6',
-              color: '#1f2937',
-            }}
-          >
-            {item}
-            <button
-              type="button"
-              aria-label={`Remove ${item}`}
-              onClick={() => onRemove(item)}
+        {items.length === 0 ? (
+          <span style={{ fontSize: '0.8125rem', opacity: 0.65 }}>
+            None configured
+          </span>
+        ) : (
+          items.map((item) => (
+            <span
+              key={item}
               style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
                 display: 'inline-flex',
-                padding: 0,
+                alignItems: 'center',
+                gap: '0.375rem',
+                padding: '0.25rem 0.625rem',
+                borderRadius: '9999px',
+                fontSize: '0.75rem',
+                backgroundColor: '#f3f4f6',
+                color: '#1f2937',
               }}
             >
-              <X size={14} />
-            </button>
-          </span>
-        ))}
+              {item}
+              {!readOnly && (
+                <button
+                  type="button"
+                  aria-label={`Remove ${item}`}
+                  onClick={() => onRemove(item)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    padding: 0,
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </span>
+          ))
+        )}
       </div>
     </Card>
   );
@@ -114,6 +141,21 @@ export default function AccountPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState({ type: '', message: '' });
+
+  // added for admin
+  const isAdmin = session?.member?.role === 'admin';
+  const [resetting, setResetting] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  const [members, setMembers] = useState([]);
+  const [membersLoading, setMembersLoading] = useState(true);
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberName, setMemberName] = useState('');
+  const [memberRole, setMemberRole] = useState('member');
+  const [addingMember, setAddingMember] = useState(false);
+  const [memberBusyId, setMemberBusyId] = useState('');
+  const [memberStatus, setMemberStatus] = useState({ type: '', message: '' });
+  // added for admin
 
   useEffect(() => {
     let cancelled = false;
@@ -154,8 +196,51 @@ export default function AccountPage() {
     };
   }, []);
 
+  // added for admin
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadMembers = async () => {
+      try {
+        const response = await fetch('/api/v1/household/members', {
+          cache: 'no-store',
+        });
+        const data = await response.json();
+
+        if (!cancelled) {
+          if (!response.ok || data.error) {
+            setMemberStatus({
+              type: 'error',
+              message: data.error || 'Failed to load household members.',
+            });
+          } else {
+            setMembers(data.members || []);
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setMemberStatus({
+            type: 'error',
+            message: error.message || 'Failed to load household members.',
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          setMembersLoading(false);
+        }
+      }
+    };
+
+    loadMembers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // added for admin
+
   const handleSave = async () => {
-    if (!settings || saving) return;
+    if (!isAdmin || !settings || saving) return;
 
     setSaving(true);
     setStatus({ type: '', message: '' });
@@ -166,7 +251,6 @@ export default function AccountPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
       });
-    
 
       const result = await response.json();
 
@@ -179,6 +263,7 @@ export default function AccountPage() {
         const categories = Object.keys(result.categories || {});
         return categories.includes(current) ? current : categories[0] || '';
       });
+      await refreshSettings();
       setStatus({
         type: 'success',
         message: 'Household settings saved successfully.',
@@ -193,11 +278,157 @@ export default function AccountPage() {
     }
   };
 
+  // added for admin
+  const handleResetDefaults = async () => {
+    if (!isAdmin || resetting) return;
+
+    setResetting(true);
+    setStatus({ type: '', message: '' });
+
+    try {
+      const response = await fetch('/api/v1/settings', { method: 'DELETE' });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to reset settings.');
+      }
+
+      setSettings(result);
+      setSelectedCat(Object.keys(result.categories || {})[0] || '');
+      await refreshSettings();
+      setResetModalOpen(false);
+      setStatus({
+        type: 'success',
+        message:
+          'Customizations cleared. Restored defaults from household.config.json.',
+      });
+    } catch (error) {
+      setStatus({
+        type: 'error',
+        message: error.message || 'Failed to reset settings.',
+      });
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleAddMember = async (event) => {
+    event.preventDefault();
+    if (!isAdmin || addingMember) return;
+
+    setAddingMember(true);
+    setMemberStatus({ type: '', message: '' });
+
+    try {
+      const response = await fetch('/api/v1/household/members', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: memberEmail.trim().toLowerCase(),
+          display_name: memberName.trim(),
+          role: memberRole,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to add member.');
+      }
+
+      setMembers((prev) => [...prev, result.member]);
+      setMemberEmail('');
+      setMemberName('');
+      setMemberRole('member');
+      setMemberStatus({
+        type: 'success',
+        message: `${result.member.email} added to allowlist as ${result.member.role}. They can now sign in with Google.`,
+      });
+    } catch (error) {
+      setMemberStatus({
+        type: 'error',
+        message: error.message || 'Failed to add member.',
+      });
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const handleToggleRole = async (target) => {
+    if (!isAdmin || memberBusyId) return;
+    const nextRole = target.role === 'admin' ? 'member' : 'admin';
+
+    setMemberBusyId(target.id);
+    setMemberStatus({ type: '', message: '' });
+
+    try {
+      const response = await fetch('/api/v1/household/members', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: target.id, role: nextRole }),
+      });
+
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to update role.');
+      }
+
+      setMembers((prev) =>
+        prev.map((m) => (m.id === target.id ? result.member : m)),
+      );
+      setMemberStatus({
+        type: 'success',
+        message: `Updated ${target.email} to ${nextRole}.`,
+      });
+    } catch (error) {
+      setMemberStatus({
+        type: 'error',
+        message: error.message || 'Failed to update role.',
+      });
+    } finally {
+      setMemberBusyId('');
+    }
+  };
+
+  const handleRemoveMember = async (target) => {
+    if (!isAdmin || memberBusyId) return;
+
+    setMemberBusyId(target.id);
+    setMemberStatus({ type: '', message: '' });
+
+    try {
+      const response = await fetch(
+        `/api/v1/household/members?id=${encodeURIComponent(target.id)}`,
+        { method: 'DELETE' },
+      );
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to remove member.');
+      }
+
+      setMembers((prev) => prev.filter((m) => m.id !== target.id));
+      setMemberStatus({
+        type: 'success',
+        message: `Removed ${target.email} from the household allowlist.`,
+      });
+    } catch (error) {
+      setMemberStatus({
+        type: 'error',
+        message: error.message || 'Failed to remove member.',
+      });
+    } finally {
+      setMemberBusyId('');
+    }
+  };
+  // added for admin
+
   const updateList = (key, nextList) => {
+    if (!isAdmin) return;
     setSettings((current) => ({ ...current, [key]: nextList }));
   };
 
   const addCategory = () => {
+    if (!isAdmin) return;
     const name = newCat.trim();
 
     if (!name || settings.categories?.[name]) return;
@@ -211,6 +442,7 @@ export default function AccountPage() {
   };
 
   const removeCategory = (category) => {
+    if (!isAdmin) return;
     setSettings((current) => {
       const categories = { ...current.categories };
       delete categories[category];
@@ -226,6 +458,7 @@ export default function AccountPage() {
   };
 
   const addSubCategory = () => {
+    if (!isAdmin) return;
     const subCategory = newSub.trim();
     const subCategories = settings.categories?.[selectedCat] || [];
 
@@ -237,13 +470,17 @@ export default function AccountPage() {
       ...current,
       categories: {
         ...current.categories,
-        [selectedCat]: [...(current.categories?.[selectedCat] || []), subCategory],
+        [selectedCat]: [
+          ...(current.categories?.[selectedCat] || []),
+          subCategory,
+        ],
       },
     }));
     setNewSub('');
   };
 
   const removeSubCategory = (subCategory) => {
+    if (!isAdmin) return;
     setSettings((current) => ({
       ...current,
       categories: {
@@ -260,6 +497,7 @@ export default function AccountPage() {
     padding: '0.5rem',
     borderRadius: '0.5rem',
     border: '1px solid #d1d5db',
+    backgroundColor: isAdmin ? '#fff' : '#f9fafb',
   };
 
   const inputStyle = {
@@ -289,14 +527,258 @@ export default function AccountPage() {
           </dd>
         </dl>
 
-        <Button
-          variant="secondary"
-          icon={LogOut}
-          onClick={session?.signOut}
-        >
+        <Button variant="secondary" icon={LogOut} onClick={session?.signOut}>
           Sign out
         </Button>
       </Card>
+
+      {/* added for admin */}
+      {!isAdmin && (
+        <div style={{ marginTop: '1rem' }}>
+          <Alert tone="info">
+            You have <strong>member</strong> access. Viewing expenses, budgets,
+            and settings is enabled; only a household <strong>admin</strong> can
+            modify settings or manage allowlisted members.
+          </Alert>
+        </div>
+      )}
+
+      <div style={{ marginTop: '2rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.75rem',
+            marginBottom: '0.75rem',
+          }}
+        >
+          <div>
+            <h2
+              style={{
+                fontSize: '1.125rem',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+              }}
+            >
+              <Users size={18} aria-hidden="true" />
+              Household Members (Google Allowlist)
+            </h2>
+            <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>
+              {isAdmin
+                ? 'Add Google email addresses to allow sign-in. No invite email is sent—added users can sign in immediately with Google.'
+                : 'Allowlisted Google accounts that can access this household ledger.'}
+            </p>
+          </div>
+        </div>
+
+        {memberStatus.message && (
+          <div style={{ marginBottom: '0.75rem' }}>
+            <Alert
+              tone={memberStatus.type === 'success' ? 'success' : 'error'}
+              onClose={() => setMemberStatus({ type: '', message: '' })}
+            >
+              {memberStatus.message}
+            </Alert>
+          </div>
+        )}
+
+        <Card>
+          {isAdmin && (
+            <form
+              onSubmit={handleAddMember}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: '0.75rem',
+                marginBottom: '1rem',
+                paddingBottom: '1rem',
+                borderBottom: '1px solid #e5e7eb',
+                alignItems: 'end',
+              }}
+            >
+              <div>
+                <label
+                  htmlFor="new-member-email"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    marginBottom: '0.25rem',
+                  }}
+                >
+                  Google Email *
+                </label>
+                <input
+                  id="new-member-email"
+                  type="email"
+                  required
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  placeholder="name@gmail.com"
+                  style={{ ...inputStyle, width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-member-name"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    marginBottom: '0.25rem',
+                  }}
+                >
+                  Display Name
+                </label>
+                <input
+                  id="new-member-name"
+                  type="text"
+                  value={memberName}
+                  onChange={(e) => setMemberName(e.target.value)}
+                  placeholder="e.g. Ananya"
+                  style={{ ...inputStyle, width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="new-member-role"
+                  style={{
+                    display: 'block',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    marginBottom: '0.25rem',
+                  }}
+                >
+                  Role
+                </label>
+                <select
+                  id="new-member-role"
+                  value={memberRole}
+                  onChange={(e) => setMemberRole(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.375rem 0.625rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #d1d5db',
+                    fontSize: '0.875rem',
+                  }}
+                >
+                  <option value="member">
+                    Member (view &amp; log expenses/budgets)
+                  </option>
+                  <option value="admin">
+                    Admin (full access + settings &amp; members)
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <Button
+                  type="submit"
+                  icon={UserPlus}
+                  loading={addingMember}
+                  style={{ width: '100%' }}
+                >
+                  Add Member
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {membersLoading ? (
+            <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>
+              Loading household members...
+            </p>
+          ) : members.length === 0 ? (
+            <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>
+              No allowlisted members found.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: '0.5rem' }}>
+              {members.map((m) => {
+                const isSelf = m.email === session?.user?.email?.toLowerCase();
+                return (
+                  <div
+                    key={m.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                      flexWrap: 'wrap',
+                      padding: '0.625rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      border: '1px solid #e5e7eb',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>
+                        {m.display_name || m.email}{' '}
+                        {isSelf && (
+                          <span
+                            style={{
+                              fontWeight: 400,
+                              fontSize: '0.75rem',
+                              opacity: 0.65,
+                            }}
+                          >
+                            (You)
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '0.8125rem', opacity: 0.75 }}>
+                        {m.email}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <Badge tone={m.role === 'admin' ? 'success' : 'neutral'}>
+                        {m.role}
+                      </Badge>
+
+                      {isAdmin && !isSelf && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="md"
+                            icon={Shield}
+                            disabled={memberBusyId === m.id}
+                            onClick={() => handleToggleRole(m)}
+                          >
+                            {m.role === 'admin' ? 'Make Member' : 'Make Admin'}
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="md"
+                            icon={Trash2}
+                            disabled={memberBusyId === m.id}
+                            onClick={() => handleRemoveMember(m)}
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </div>
+      {/* added for admin */}
 
       <div
         style={{
@@ -317,11 +799,23 @@ export default function AccountPage() {
           </p>
         </div>
 
-        {settings && (
-          <Button icon={Save} onClick={handleSave} disabled={saving}>
-            {saving ? 'Saving...' : 'Save Settings'}
-          </Button>
+        {/* added for admin */}
+        {isAdmin && settings && (
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              icon={RotateCcw}
+              onClick={() => setResetModalOpen(true)}
+              disabled={saving || resetting}
+            >
+              Reset to app default settings
+            </Button>
+            <Button icon={Save} onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save Settings'}
+            </Button>
+          </div>
         )}
+        {/* added for admin */}
       </div>
 
       {status.message && (
@@ -405,6 +899,7 @@ export default function AccountPage() {
                   </label>
                   <select
                     id={`default-${key}`}
+                    disabled={!isAdmin}
                     value={settings.defaults?.[key] || ''}
                     onChange={(event) =>
                       setSettings((current) => ({
@@ -440,6 +935,7 @@ export default function AccountPage() {
               title="Properties & Locations"
               items={settings.properties || []}
               placeholder="e.g. Bangalore/HSR"
+              readOnly={!isAdmin}
               onAdd={(value) =>
                 updateList('properties', [...(settings.properties || []), value])
               }
@@ -455,6 +951,7 @@ export default function AccountPage() {
               title="Payment Modes"
               items={settings.payment_modes || []}
               placeholder="e.g. HDFC Regalia CC"
+              readOnly={!isAdmin}
               onAdd={(value) =>
                 updateList('payment_modes', [
                   ...(settings.payment_modes || []),
@@ -473,6 +970,7 @@ export default function AccountPage() {
               title="Family Members (Paid For)"
               items={settings.family_members || []}
               placeholder="e.g. Parents"
+              readOnly={!isAdmin}
               onAdd={(value) =>
                 updateList('family_members', [
                   ...(settings.family_members || []),
@@ -519,32 +1017,34 @@ export default function AccountPage() {
                   Main Categories
                 </label>
 
-                <div
-                  style={{
-                    display: 'flex',
-                    gap: '0.5rem',
-                    marginBottom: '0.75rem',
-                  }}
-                >
-                  <input
-                    id="new-category"
-                    type="text"
-                    value={newCat}
-                    onChange={(event) => setNewCat(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') addCategory();
+                {isAdmin && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: '0.5rem',
+                      marginBottom: '0.75rem',
                     }}
-                    placeholder="New main category..."
-                    style={inputStyle}
-                  />
-                  <Button
-                    variant="secondary"
-                    icon={Plus}
-                    onClick={addCategory}
                   >
-                    Add
-                  </Button>
-                </div>
+                    <input
+                      id="new-category"
+                      type="text"
+                      value={newCat}
+                      onChange={(event) => setNewCat(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') addCategory();
+                      }}
+                      placeholder="New main category..."
+                      style={inputStyle}
+                    />
+                    <Button
+                      variant="secondary"
+                      icon={Plus}
+                      onClick={addCategory}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                )}
 
                 <div
                   style={{
@@ -599,20 +1099,22 @@ export default function AccountPage() {
                         >
                           {category}
                         </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove category ${category}`}
-                          onClick={() => removeCategory(category)}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            padding: '0.25rem',
-                          }}
-                        >
-                          <X size={14} />
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            aria-label={`Remove category ${category}`}
+                            onClick={() => removeCategory(category)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              padding: '0.25rem',
+                            }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
                       </div>
                     ))
                   )}
@@ -630,33 +1132,35 @@ export default function AccountPage() {
                   Sub-Categories for: {selectedCat || 'None'}
                 </h4>
 
-                <div
-                  style={{
-                    display: 'flex',
-                    gap: '0.5rem',
-                    marginBottom: '0.75rem',
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={newSub}
-                    onChange={(event) => setNewSub(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') addSubCategory();
+                {isAdmin && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: '0.5rem',
+                      marginBottom: '0.75rem',
                     }}
-                    disabled={!selectedCat}
-                    placeholder="New sub-category..."
-                    style={inputStyle}
-                  />
-                  <Button
-                    variant="secondary"
-                    icon={Plus}
-                    onClick={addSubCategory}
-                    disabled={!selectedCat}
                   >
-                    Add
-                  </Button>
-                </div>
+                    <input
+                      type="text"
+                      value={newSub}
+                      onChange={(event) => setNewSub(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') addSubCategory();
+                      }}
+                      disabled={!selectedCat}
+                      placeholder="New sub-category..."
+                      style={inputStyle}
+                    />
+                    <Button
+                      variant="secondary"
+                      icon={Plus}
+                      onClick={addSubCategory}
+                      disabled={!selectedCat}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                )}
 
                 <div
                   style={{
@@ -677,37 +1181,41 @@ export default function AccountPage() {
                         : 'Select a main category to manage its sub-categories.'}
                     </p>
                   ) : (
-                    (settings.categories?.[selectedCat] || []).map((subCategory) => (
-                      <span
-                        key={subCategory}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.375rem',
-                          padding: '0.25rem 0.625rem',
-                          borderRadius: '9999px',
-                          fontSize: '0.75rem',
-                          backgroundColor: '#f3f4f6',
-                          color: '#1f2937',
-                        }}
-                      >
-                        {subCategory}
-                        <button
-                          type="button"
-                          aria-label={`Remove sub-category ${subCategory}`}
-                          onClick={() => removeSubCategory(subCategory)}
+                    (settings.categories?.[selectedCat] || []).map(
+                      (subCategory) => (
+                        <span
+                          key={subCategory}
                           style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
                             display: 'inline-flex',
-                            padding: 0,
+                            alignItems: 'center',
+                            gap: '0.375rem',
+                            padding: '0.25rem 0.625rem',
+                            borderRadius: '9999px',
+                            fontSize: '0.75rem',
+                            backgroundColor: '#f3f4f6',
+                            color: '#1f2937',
                           }}
                         >
-                          <X size={14} />
-                        </button>
-                      </span>
-                    ))
+                          {subCategory}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              aria-label={`Remove sub-category ${subCategory}`}
+                              onClick={() => removeSubCategory(subCategory)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                padding: 0,
+                              }}
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </span>
+                      ),
+                    )
                   )}
                 </div>
               </div>
@@ -722,6 +1230,47 @@ export default function AccountPage() {
           </p>
         </Card>
       )}
+
+      {/* added for admin */}
+      {resetModalOpen && (
+        <Modal
+          title="Reset to app default settings?"
+          onClose={() => !resetting && setResetModalOpen(false)}
+          footer={
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '0.5rem',
+              }}
+            >
+              <Button
+                variant="secondary"
+                onClick={() => setResetModalOpen(false)}
+                disabled={resetting}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={resetting}
+                onClick={handleResetDefaults}
+              >
+                Clear &amp; Restore Defaults
+              </Button>
+            </div>
+          }
+        >
+          <p style={{ fontSize: '0.875rem', lineHeight: 1.5 }}>
+            This will delete your household’s saved customizations in Supabase
+            and restore the default categories, sub-categories, properties,
+            payment modes, and family members from{' '}
+            <code>config/household.config.json</code>. Existing recorded
+            expenses and budgets will not be altered.
+          </p>
+        </Modal>
+      )}
+      {/* added for admin */}
     </>
   );
 }
