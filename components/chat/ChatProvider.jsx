@@ -1,81 +1,155 @@
 'use client';
-// Holds the conversation in React state. Mounted once inside AppShell, so the chat survives
-// route changes (floating widget -> /assistant page share one conversation).
-// Messages are kept in memory only: nothing financial is written to browser storage.
+// components/chat/ChatProvider.jsx
+// Shared in-memory conversation state used by both the floating ChatLauncher and /assistant page.
+// Generates an opaque UUID `chatId` per conversation session (reset on clear) so the server can
+// log chat-wise usage analytics WITHOUT storing any message text or conversation history.
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useRef, useState } from 'react';
 
 const ChatContext = createContext(null);
 
-export function useChat() {
-  const ctx = useContext(ChatContext);
-  if (!ctx) throw new Error('useChat must be used inside <ChatProvider> (mounted in AppShell).');
-  return ctx;
+function createChatId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  // RFC4122 v4 fallback for older browsers
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
-const HISTORY_TURNS = 6;
-
 export function ChatProvider({ children }) {
+  const [chatId, setChatId] = useState(() => createChatId());
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
-  const messagesRef = useRef([]);
-  const loadingRef = useRef(false);
   const abortRef = useRef(null);
-  const idRef = useRef(0);
+  const chatIdRef = useRef(chatId);
+  const messagesRef = useRef(messages);
+  chatIdRef.current = chatId;
+  messagesRef.current = messages;
 
-  const commit = useCallback((next) => { messagesRef.current = next; setMessages(next); }, []);
+  const clear = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    const nextId = createChatId();
+    chatIdRef.current = nextId;
+    setChatId(nextId);
+    setMessages([]);
+    setLoading(false);
+  }, []);
 
-  const send = useCallback(async (text) => {
-    const message = String(text ?? '').trim();
-    if (!message || loadingRef.current) return false;
+  const send = useCallback(async (rawText) => {
+    const text = String(rawText || '').trim();
+    if (!text || loading) return;
 
-    const history = messagesRef.current
-      .filter((m) => !m.error)
-      .slice(-HISTORY_TURNS)
-      .map(({ role, content }) => ({ role, content }));
+    const currentHistory = messagesRef.current
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.error && typeof m.content === 'string')
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
 
-    commit([...messagesRef.current, { id: ++idRef.current, role: 'user', content: message }]);
-    loadingRef.current = true; setLoading(true);
+    const turnNumber = messagesRef.current.filter((m) => m.role === 'user').length + 1;
+    const activeChatId = chatIdRef.current;
+
+    const userMsg = {
+      id: `${Date.now()}-u`,
+      role: 'user',
+      content: text,
+      createdAt: new Date().toISOString(),
+    };
+
+    setMessages((prev) => [...prev, userMsg]);
+    setLoading(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
-    const timer = setTimeout(() => controller.abort(), 45000);
 
-    let reply;
     try {
       const res = await fetch('/api/v1/chat', {
-        method: 'POST', cache: 'no-store', signal: controller.signal,
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, history }),
+        cache: 'no-store',
+        signal: controller.signal,
+        body: JSON.stringify({
+          message: text,
+          history: currentHistory,
+          chatId: activeChatId,
+          turnNumber,
+        }),
       });
+
       const body = await res.json().catch(() => ({}));
-      if (res.ok) {
-        reply = { role: 'assistant', content: body.answer || 'I could not produce an answer.', meta: { routeUsed: body.routeUsed, modelUsed: body.modelUsed, failover: body.failover }, snapshot: body.dataSnapshot || null };
-      } else {
-        const content = res.status === 401 ? 'Your session has expired. Please sign in again.'
-          : res.status === 403 ? 'This account is not on the household allowlist.'
-          : body.error || 'Something went wrong. Please try again.';
-        reply = { role: 'assistant', content, error: true };
+      if (controller.signal.aborted || chatIdRef.current !== activeChatId) return;
+
+      if (!res.ok) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-e`,
+            role: 'assistant',
+            content: body?.error || 'Could not reach the assistant right now. Please try again.',
+            error: true,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return;
       }
-    } catch (e) {
-      reply = { role: 'assistant', error: true, content: e?.name === 'AbortError' ? 'That took too long. Please try again.' : 'Could not reach the server. Check your connection and try again.' };
+
+      if (body?.chatId && body.chatId !== chatIdRef.current) {
+        chatIdRef.current = body.chatId;
+        setChatId(body.chatId);
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-a`,
+          role: 'assistant',
+          content: body.answer || '',
+          routeUsed: body.routeUsed || null,
+          responseSource: body.responseSource || null,
+          modelUsed: body.modelUsed || null,
+          intent: body.intent || null,
+          tier: body.tier || null,
+          failover: body.failover || null,
+          dataSnapshot: body.dataSnapshot || null,
+          usage: body.usage || null,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-e`,
+          role: 'assistant',
+          content: 'Network error while contacting the assistant. Please check your connection and try again.',
+          error: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
     } finally {
-      clearTimeout(timer);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
+      }
     }
-    if (controller.cleared) return false; // conversation was cleared while this request was in flight
-    commit([...messagesRef.current, { id: ++idRef.current, ...reply }]);
-    loadingRef.current = false; setLoading(false);
-    return true;
-  }, [commit]);
+  }, [loading]);
 
-  const clear = useCallback(() => {
-    if (abortRef.current) { abortRef.current.cleared = true; abortRef.current.abort(); }
-    loadingRef.current = false; setLoading(false);
-    commit([]);
-  }, [commit]);
+  return (
+    <ChatContext.Provider value={{ chatId, messages, loading, send, clear, open, setOpen }}>
+      {children}
+    </ChatContext.Provider>
+  );
+}
 
-  const value = useMemo(() => ({ messages, loading, send, clear, open, setOpen }), [messages, loading, send, clear, open]);
-  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+export function useChat() {
+  const ctx = useContext(ChatContext);
+  if (!ctx) throw new Error('useChat must be used within a ChatProvider');
+  return ctx;
 }

@@ -1,194 +1,397 @@
 'use client';
-// The conversation UI. Used in two places: the floating widget (variant="widget")
-// and the full /assistant page (variant="page"). Both share one conversation via useChat().
+// components/chat/ChatPanel.jsx
+// Mobile-first conversational UI shared by /assistant (variant="page") and floating widget.
+// Features: horizontally scrollable quick prompts, unobtrusive route/model/token badge,
+// responsive KPI/table/card snapshots, and bottom input safe with mobile keyboards.
 
 import { useEffect, useRef, useState } from 'react';
-import { Send, Sparkles, Trash2, X } from 'lucide-react';
-import { Badge, Button } from '@/components/ui';
+import { Send, Trash2, Sparkles, Database, AlertTriangle, X } from 'lucide-react';
+import { useChat } from '@/components/chat/ChatProvider';
 import { formatINR } from '@/lib/masterData';
-import { useChat } from './ChatProvider';
 
 const QUICK_PROMPTS = [
   'How much did I spend this month?',
   'Spend by category this month',
-  'Budget remaining this year',
+  'Spend by property this year',
+  'Spend by member this month',
   'List my active subscriptions',
-  'Top 5 expenses this month',
-  'Month-wise spend this year',
-  'Why is my spending higher than last month?',
-  'Where can I cut costs?',
+  'Budget remaining this year',
+  'Top 5 largest expenses this month',
+  'Why was spending high recently?',
+  'Where can I cut household costs?',
 ];
 
-const REASONS = { rate_limited: 'rate limited', timeout: 'timed out', unavailable: 'unavailable', auth: 'key rejected', network: 'network error', empty: 'empty reply', error: 'error' };
-
-/* ── tiny safe formatter: **bold** and "- " bullets (React escapes everything else) ── */
-function inline(text) {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
-    p.length > 4 && p.startsWith('**') && p.endsWith('**') ? <strong key={i}>{p.slice(2, -2)}</strong> : p);
-}
-function RichText({ text }) {
-  const blocks = [];
-  let list = null;
-  String(text).split('\n').forEach((line) => {
-    const m = line.match(/^\s*[-*•]\s+(.*)$/);
-    if (m) { if (!list) { list = []; blocks.push({ ul: list }); } list.push(m[1]); }
-    else { list = null; if (line.trim()) blocks.push({ p: line }); }
-  });
-  return blocks.map((b, i) => b.ul
-    ? <ul key={i}>{b.ul.map((li, j) => <li key={j}>{inline(li)}</li>)}</ul>
-    : <p key={i}>{inline(b.p)}</p>);
-}
-
-/* ── structured results ── */
-function fmt(value, type) {
+function formatCell(value, type) {
   if (value === null || value === undefined || value === '') return '—';
-  if (type === 'inr') return formatINR(value);
-  if (type === 'pct') return `${value}%`;
-  if (type === 'date') return new Date(`${value}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  if (type === 'inr') return formatINR(Number(value) || 0);
+  if (type === 'pct') return `${Number(value).toFixed(1)}%`;
   if (type === 'number') return Number(value).toLocaleString('en-IN');
   return String(value);
 }
 
-function SnapTable({ table }) {
-  const cols = table.columns;
-  const rows = table.rows.slice(0, 15);
-  const barKey = table.bar;
-  const max = barKey ? Math.max(...rows.map((r) => Number(r[barKey]) || 0), 1) : 0;
-  const stacked = cols.length > 3; // wide tables become cards on every screen size
+function formatCompactTokens(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
+  return num.toLocaleString('en-IN');
+}
+
+/** Safe inline bold parser without dangerouslySetInnerHTML. */
+function renderInline(text) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function MessageText({ content }) {
+  const lines = String(content || '').split('\n');
+  const blocks = [];
+  let bullets = [];
+
+  const flushBullets = () => {
+    if (!bullets.length) return;
+    blocks.push(
+      <ul className="chat-bullets" key={`b-${blocks.length}`}>
+        {bullets.map((item, i) => (
+          <li key={i}>{renderInline(item)}</li>
+        ))}
+      </ul>
+    );
+    bullets = [];
+  };
+
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushBullets();
+      return;
+    }
+    if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+      bullets.push(trimmed.slice(2));
+    } else {
+      flushBullets();
+      blocks.push(<p key={`p-${idx}`}>{renderInline(trimmed)}</p>);
+    }
+  });
+  flushBullets();
+
+  return <div className="chat-prose">{blocks}</div>;
+}
+
+function RouteBadge({ msg }) {
+  if (!msg.routeUsed) return null;
+
+  const isDirect = msg.routeUsed === 'direct' || msg.responseSource === 'db_query';
+  const isFallback = msg.routeUsed === 'fallback' || msg.responseSource === 'db_fallback';
+  const isFailover = Boolean(msg.failover?.triggered);
+  const tokens = msg.usage?.totalTokens;
+  const est = msg.usage?.tokenCountSource === 'estimated';
+
+  if (isDirect) {
+    return (
+      <div className="chat-meta-row" aria-label="Answer source">
+        <span className="chat-route-pill pill-db">
+          <Database size={12} aria-hidden="true" />
+          Direct DB Query (0 LLM tokens)
+        </span>
+      </div>
+    );
+  }
+
+  if (isFallback) {
+    return (
+      <div className="chat-meta-row" aria-label="Answer source">
+        <span className="chat-route-pill pill-warn">
+          <AlertTriangle size={12} aria-hidden="true" />
+          DB Fallback (0 LLM tokens)
+        </span>
+        {isFailover && msg.failover?.reason && (
+          <span className="chat-meta-note">LLM unavailable ({msg.failover.reason})</span>
+        )}
+      </div>
+    );
+  }
+
+  const tierLabel = msg.routeUsed === 'llm2' ? 'Free LLM #2' : 'Free LLM #1';
   return (
-    <div className="chat-table" role="group" aria-label={table.title || 'Results'}>
-      {table.title && <div className="chat-table-title">{table.title}</div>}
-      {rows.map((r, i) => (
-        <div key={i} className={`chat-row${stacked ? ' is-card' : ''}`}>
-          {barKey && <span className="chat-bar" style={{ width: `${Math.max(2, ((Number(r[barKey]) || 0) / max) * 100)}%` }} aria-hidden="true" />}
-          {stacked ? (
-            <>
-              <div className="chat-row-head"><span className="chat-cell-name">{fmt(r[cols[0].key], cols[0].type)}</span><span className="chat-cell-val">{fmt(r[cols[cols.length - 1].key], cols[cols.length - 1].type)}</span></div>
-              <dl className="chat-row-meta">
-                {cols.slice(1, -1).map((c) => <div key={c.key}><dt>{c.label}</dt><dd>{fmt(r[c.key], c.type)}</dd></div>)}
-              </dl>
-            </>
-          ) : cols.map((c, ci) => (
-            <span key={c.key} className={ci === 0 ? 'chat-cell-name' : 'chat-cell-val'} title={ci > 0 ? c.label : undefined}>{fmt(r[c.key], c.type)}</span>
+    <div className="chat-meta-row" aria-label="Answer source">
+      <span className="chat-route-pill pill-llm">
+        <Sparkles size={12} aria-hidden="true" />
+        {tierLabel}
+        {msg.modelUsed ? ` · ${msg.modelUsed}` : ''}
+      </span>
+      {isFailover && (
+        <span className="chat-route-pill pill-warn">
+          Failover{msg.failover?.from ? ` from ${msg.failover.from}` : ''}
+        </span>
+      )}
+      {Number.isFinite(Number(tokens)) && (
+        <span className="chat-meta-note">
+          {est ? '~' : ''}{formatCompactTokens(tokens)} tokens
+        </span>
+      )}
+    </div>
+  );
+}
+
+function DataSnapshot({ snapshot }) {
+  if (!snapshot) return null;
+  const kpis = Array.isArray(snapshot.kpis) ? snapshot.kpis : [];
+  const tables = Array.isArray(snapshot.tables) ? snapshot.tables : [];
+  if (!kpis.length && !tables.length) return null;
+
+  return (
+    <div className="chat-snapshot">
+      {snapshot.title && <div className="chat-snap-title">{snapshot.title}</div>}
+
+      {kpis.length > 0 && (
+        <div className="chat-kpi-grid">
+          {kpis.map((k, idx) => (
+            <div className="chat-kpi" key={idx}>
+              <span className="chat-kpi-label">{k.label}</span>
+              <span className="chat-kpi-value">{formatCell(k.value, k.type)}</span>
+            </div>
           ))}
         </div>
-      ))}
-      {table.rows.length > rows.length && <div className="chat-table-more">+{table.rows.length - rows.length} more</div>}
-    </div>
-  );
-}
-
-function Snapshot({ data }) {
-  if (!data || (!data.kpis?.length && !data.tables?.length)) return null;
-  return (
-    <div className="chat-snap">
-      {data.kpis?.length > 0 && (
-        <div className="chat-kpis">
-          {data.kpis.map((k) => <div key={k.label} className="chat-kpi"><span>{k.label}</span><strong>{fmt(k.value, k.type)}</strong></div>)}
-        </div>
       )}
-      {data.tables?.map((t, i) => <SnapTable key={i} table={t} />)}
+
+      {tables.map((t, tIdx) => {
+        const rows = Array.isArray(t.rows) ? t.rows : [];
+        const cols = Array.isArray(t.columns) ? t.columns : [];
+        if (!rows.length || !cols.length) return null;
+        const maxBar = t.bar
+          ? Math.max(...rows.map((r) => Number(r[t.bar]) || 0), 1)
+          : 0;
+
+        return (
+          <div className="chat-snap-table-block" key={tIdx}>
+            {t.title && <div className="chat-snap-subtitle">{t.title}</div>}
+
+            {/* Mobile-first stacked cards (<768px) */}
+            <div className="chat-snap-cards">
+              {rows.map((row, rIdx) => {
+                const primaryCol = cols[0];
+                const amountCol = cols.find((c) => c.type === 'inr') || cols[cols.length - 1];
+                const restCols = cols.filter((c) => c.key !== primaryCol.key && c.key !== amountCol?.key);
+                const pct = t.bar ? Math.min(100, Math.round(((Number(row[t.bar]) || 0) / maxBar) * 100)) : 0;
+
+                return (
+                  <div className="chat-snap-card" key={rIdx}>
+                    <div className="chat-snap-card-top">
+                      <span className="chat-snap-card-name">{formatCell(row[primaryCol.key], primaryCol.type)}</span>
+                      {amountCol && (
+                        <span className="chat-snap-card-val">{formatCell(row[amountCol.key], amountCol.type)}</span>
+                      )}
+                    </div>
+                    {restCols.length > 0 && (
+                      <div className="chat-snap-card-meta">
+                        {restCols.map((c) => (
+                          <span key={c.key}>
+                            {c.label}: <strong>{formatCell(row[c.key], c.type)}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {t.bar && (
+                      <div className="chat-bar-track" aria-hidden="true">
+                        <div className="chat-bar-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Responsive desktop table (>=768px) */}
+            <div className="chat-snap-table-wrap">
+              <table className="chat-snap-table">
+                <thead>
+                  <tr>
+                    {cols.map((c) => (
+                      <th key={c.key} className={c.type === 'inr' || c.type === 'pct' || c.type === 'number' ? 'num' : ''}>
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {cols.map((c) => (
+                        <td key={c.key} className={c.type === 'inr' || c.type === 'pct' || c.type === 'number' ? 'num' : ''}>
+                          {formatCell(row[c.key], c.type)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function RouteBadge({ meta }) {
-  if (!meta?.routeUsed) return null;
-  const fo = meta.failover;
-  let tone = 'info', text;
-  switch (meta.routeUsed) {
-    case 'direct': tone = 'success'; text = 'Direct DB Query (0 LLM tokens)'; break;
-    case 'llm1': text = `Free LLM #1 · ${meta.modelUsed}`; break;
-    case 'llm2': text = `Free LLM #2 · ${meta.modelUsed}`; break;
-    default: tone = 'warning'; text = 'Database summary · AI models unavailable';
-  }
-  if (fo?.triggered && meta.routeUsed.startsWith('llm')) {
-    tone = 'warning';
-    text += ` · failover from ${fo.from === 'llm1' ? '#1' : '#2'} (${REASONS[fo.reason] || 'error'})`;
-  }
-  return <div className="chat-meta"><Badge tone={tone}>{text}</Badge></div>;
-}
-
-function Message({ m }) {
-  if (m.role === 'user') return <div className="chat-msg is-user"><div className="chat-bubble">{m.content}</div></div>;
-  return (
-    <div className="chat-msg is-bot">
-      <div className={`chat-bubble${m.error ? ' is-error' : ''}`}>
-        <RichText text={m.content} />
-        <Snapshot data={m.snapshot} />
-      </div>
-      <RouteBadge meta={m.meta} />
-    </div>
-  );
-}
-
-export default function ChatPanel({ variant = 'page', onClose, inputRef }) {
+export default function ChatPanel({ variant = 'page', onClose }) {
   const { messages, loading, send, clear } = useChat();
-  const [draft, setDraft] = useState('');
-  const endRef = useRef(null);
-  const localRef = useRef(null);
-  const taRef = inputRef || localRef;
-  const coarse = useRef(false);
+  const [input, setInput] = useState('');
+  const listRef = useRef(null);
+  const textareaRef = useRef(null);
 
-  useEffect(() => { coarse.current = window.matchMedia?.('(pointer: coarse)').matches ?? false; }, []);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [messages, loading]);
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, loading]);
 
-  const resize = () => {
-    const el = taRef.current; if (!el) return;
-    el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  const handleSubmit = (e) => {
+    e?.preventDefault();
+    const trimmed = input.trim();
+    if (!trimmed || loading) return;
+    setInput('');
+    send(trimmed);
   };
-  useEffect(resize, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const submit = (text) => {
-    const t = (text ?? draft).trim();
-    if (!t || loading) return;
-    setDraft('');
-    send(t);
-  };
-  const onKeyDown = (e) => {
-    // Desktop: Enter sends, Shift+Enter = newline. Touch devices: Enter = newline, use the send button.
-    if (e.key === 'Enter' && !e.shiftKey && !coarse.current && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
+  const handleKeyDown = (e) => {
+    // Enter sends on desktop (non-touch / non-IME); Shift+Enter inserts newline.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent?.isComposing) {
+      e.preventDefault();
+      handleSubmit();
+    }
   };
 
   return (
-    <section className={`chat chat--${variant}`} aria-label="AI assistant">
-      <header className="chat-head">
-        <Sparkles size={18} aria-hidden="true" />
-        <h2>Ledger Assistant</h2>
-        <span className="chat-head-spacer" />
-        {messages.length > 0 && <button type="button" className="chat-icon-btn" onClick={clear} aria-label="Clear conversation"><Trash2 size={18} /></button>}
-        {onClose && <button type="button" className="chat-icon-btn" onClick={onClose} aria-label="Close assistant"><X size={20} /></button>}
+    <section
+      className={`chat-panel chat-panel-${variant}`}
+      aria-label="Household Finance AI Assistant"
+    >
+      <header className="chat-header">
+        <div className="chat-header-title">
+          <Sparkles size={18} aria-hidden="true" />
+          <div>
+            <h2>AI Financial Assistant</h2>
+            <p className="muted small">Direct DB queries use 0 LLM tokens · Privacy-first</p>
+          </div>
+        </div>
+        <div className="chat-header-actions">
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={clear}
+              aria-label="Start new chat"
+              title="Start new chat"
+            >
+              <Trash2 size={18} aria-hidden="true" />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onClose}
+              aria-label="Close assistant"
+              title="Close"
+            >
+              <X size={20} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </header>
 
-      <div className="chat-scroll" role="log" aria-live="polite" aria-relevant="additions">
-        {messages.length === 0 && (
-          <div className="chat-empty">
-            <Sparkles size={28} aria-hidden="true" />
-            <p><strong>Ask about your household spending.</strong></p>
-            <p>Simple questions are answered instantly from your data. Open-ended ones use a free AI model.</p>
-          </div>
-        )}
-        {messages.map((m) => <Message key={m.id} m={m} />)}
-        {loading && (
-          <div className="chat-msg is-bot" aria-label="Assistant is thinking">
-            <div className="chat-bubble chat-typing"><span /><span /><span /></div>
-          </div>
-        )}
-        <div ref={endRef} />
+      {/* Horizontally scrollable quick prompt chips */}
+      <div className="chat-prompts-bar" role="region" aria-label="Suggested prompts">
+        <div className="chat-prompts-scroll">
+          {QUICK_PROMPTS.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="chat-prompt-chip"
+              disabled={loading}
+              onClick={() => send(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="chat-foot">
-        <div className="chat-chips" aria-label="Suggested questions">
-          {QUICK_PROMPTS.map((p) => <button key={p} type="button" className="chat-chip" disabled={loading} onClick={() => submit(p)}>{p}</button>)}
-        </div>
-        <form className="chat-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <label htmlFor={`chat-input-${variant}`} className="sr-only">Message</label>
-          <textarea id={`chat-input-${variant}`} ref={taRef} rows={1} value={draft} maxLength={1000}
-            onChange={(e) => setDraft(e.target.value)} onKeyDown={onKeyDown}
-            placeholder="Ask about your spending…" enterKeyHint="send" autoComplete="off" />
-          <Button type="submit" icon={Send} className="chat-send" aria-label="Send message" disabled={!draft.trim() || loading} />
-        </form>
+      {/* Scrollable conversation transcript */}
+      <div className="chat-messages" ref={listRef} role="log" aria-live="polite">
+        {messages.length === 0 ? (
+          <div className="chat-welcome">
+            <div className="chat-welcome-icon"><Sparkles size={24} aria-hidden="true" /></div>
+            <h3>Ask anything about your household finances</h3>
+            <p className="muted">
+              Totals, category/member/property breakdowns, active subscriptions, and budget status
+              run directly on your database with zero LLM tokens. Open-ended analysis automatically
+              routes to free-tier AI models with failover.
+            </p>
+            <p className="small muted">
+              Your conversation stays in memory only and is never stored in the database.
+            </p>
+          </div>
+        ) : (
+          messages.map((msg) => (
+            <article
+              key={msg.id}
+              className={`chat-msg chat-msg-${msg.role}${msg.error ? ' chat-msg-error' : ''}`}
+            >
+              <div className="chat-bubble">
+                <MessageText content={msg.content} />
+                {msg.dataSnapshot && <DataSnapshot snapshot={msg.dataSnapshot} />}
+              </div>
+              {msg.role === 'assistant' && !msg.error && <RouteBadge msg={msg} />}
+            </article>
+          ))
+        )}
+
+        {loading && (
+          <div className="chat-msg chat-msg-assistant" aria-busy="true">
+            <div className="chat-bubble chat-loading-bubble">
+              <span className="chat-dots" aria-hidden="true">
+                <span /><span /><span />
+              </span>
+              <span className="small muted">Analyzing your household ledger…</span>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Keyboard-safe bottom composer */}
+      <form className="chat-composer" onSubmit={handleSubmit}>
+        <label htmlFor={`chat-input-${variant}`} className="sr-only">
+          Ask a question about your household expenses
+        </label>
+        <textarea
+          id={`chat-input-${variant}`}
+          ref={textareaRef}
+          className="chat-input"
+          rows={1}
+          maxLength={1000}
+          placeholder="Ask about spending, budgets, subscriptions, or trends…"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={loading}
+          enterKeyHint="send"
+        />
+        <button
+          type="submit"
+          className="btn btn-primary chat-send-btn"
+          disabled={loading || !input.trim()}
+          aria-label="Send message"
+        >
+          <Send size={18} aria-hidden="true" />
+          <span className="chat-send-label">Send</span>
+        </button>
+      </form>
     </section>
   );
 }
