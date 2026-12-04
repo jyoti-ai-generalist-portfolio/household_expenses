@@ -62,7 +62,7 @@ code { background: var(--primary-soft); padding: 1px 5px; border-radius: 6px; fo
 .boot { max-width: 640px; margin: 0 auto; padding: 24px 16px; display: grid; gap: 16px; }
 
 /* Cards, headers */
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
 .card + .card { margin-top: 16px; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -81,7 +81,7 @@ code { background: var(--primary-soft); padding: 1px 5px; border-radius: 6px; fo
 /* Forms */
 .field { display: grid; gap: 6px; margin-bottom: 14px; min-width: 0; }
 .field label { font-size: .875rem; font-weight: 600; }
-.control { width: 100%; min-height: var(--tap); padding: 10px 12px; font: inherit; font-size: 16px; /* 16px stops iOS zoom-on-focus */ color: var(--ink); background: var(--surface); border: 1px solid #B9C4C0; border-radius: var(--r-sm); }
+.control { width: 100%; min-height: var(--tap); padding: 10px 12px; font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1px solid #B9C4C0; border-radius: var(--r-sm); }
 textarea.control { min-height: 72px; resize: vertical; }
 .select { appearance: none; padding-right: 36px; background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2355645F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center; }
 .select:disabled { background-color: var(--bg); color: var(--muted); }
@@ -101,7 +101,7 @@ textarea.control { min-height: 72px; resize: vertical; }
 .qa-card:disabled { opacity: .7; }
 .qa-label { font-weight: 650; font-size: .92rem; } .qa-amt { display: inline-flex; align-items: center; gap: 4px; font-size: .82rem; color: var(--primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* Expenses layout */
+/* Expenses & Reconciliation layouts */
 .expenses-layout { display: grid; gap: 16px; align-items: start; }
 .expenses-layout .card + .card { margin-top: 16px; }
 @media (min-width: 1024px) { .expenses-layout { grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); } .col-entry { position: sticky; top: 16px; } }
@@ -112,6 +112,16 @@ textarea.control { min-height: 72px; resize: vertical; }
 .load-more { display: grid; place-items: center; margin-top: 14px; }
 .toast-slot { position: sticky; top: calc(8px + env(safe-area-inset-top)); z-index: 25; margin-bottom: 8px; } .toast-slot:empty { display: none; }
 
+.kpi-grid { margin-bottom: 16px; }
+.kpi-inline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.rec-card { margin-top: 16px; }
+.rec-item { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 12px; display: grid; gap: 10px; background: var(--surface); }
+.rec-item-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.rec-badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rec-actions-grid { display: grid; gap: 0 12px; grid-template-columns: 1fr; }
+@media (min-width: 768px) { .rec-actions-grid { grid-template-columns: 1fr 1fr; } }
+
+/* app/globals.css */
 /* Expense list: cards on mobile, table from 768px */
 .exp-cards { display: grid; gap: 10px; }
 .exp-card { display: flex; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-sm); }

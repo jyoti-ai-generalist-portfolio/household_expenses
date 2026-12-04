@@ -1,4 +1,7 @@
-import ModulePlaceholder from "@/components/ModulePlaceholder";
-export default function Page() {
-  return <ModulePlaceholder title="Bank reconciliation" subtitle="Match statements to logged expenses." note="Sub-Prompt 4 adds reconciliation here; transfers and card settlements stay out of expenses." />;
+// app/reconciliation/page.jsx
+// app/reconciliation/page.jsx
+import ReconciliationClient from './ReconciliationClient';
+
+export default function ReconciliationPage() {
+  return <ReconciliationClient />;
 }

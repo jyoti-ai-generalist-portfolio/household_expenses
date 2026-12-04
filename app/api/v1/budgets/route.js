@@ -1,7 +1,11 @@
 // app/api/v1/budgets/route.js
 
 import { getMemberContext, getSettings, json } from '@/lib/routeContext';
-import { buildBudgetVsActual, fetchYearExpenses, round2 } from '@/lib/budgetEngine';
+// In both app/api/v1/budgets/route.js and app/api/v1/subscriptions/[id]/route.js:
+import { buildBudgetVsActual, round2 } from '@/lib/budgetEngine';
+import { fetchYearExpenses } from '@/lib/budgetEngine.server';
+
+//import { buildBudgetVsActual, fetchYearExpenses, round2 } from '@/lib/budgetEngine';
 import { budgetGroupFor, normalizeCategories } from '@/lib/categoryUtils';
 
 export const runtime = 'nodejs';
