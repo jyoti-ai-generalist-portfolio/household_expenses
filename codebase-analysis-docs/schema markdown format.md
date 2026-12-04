@@ -59,7 +59,6 @@
 
 | Name | Type | Constraints |
 |------|------|-------------|
-| `id` | `int4` | Primary |
 | `currency` | `jsonb` |  |
 | `categories` | `jsonb` |  |
 | `properties` | `jsonb` |  |
@@ -68,6 +67,7 @@
 | `defaults` | `jsonb` |  |
 | `updated_at` | `timestamptz` |  |
 | `updated_by` | `uuid` |  Nullable |
+| `household_id` | `uuid` | Primary |
 
 ## Table `recurring_mandates`
 
@@ -118,7 +118,10 @@
 
 | Policy | Command | Roles | Action | USING | WITH CHECK |
 |--------|---------|-------|--------|-------|------------|
+| `admins insert household allowlist` | INSERT | authenticated | PERMISSIVE | — | `household_expenses.is_household_admin(household_id)` |
+| `admins update household allowlist` | UPDATE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | `household_expenses.is_household_admin(household_id)` |
 | `members read own household allowlist` | SELECT | authenticated | PERMISSIVE | `(household_id IN ( SELECT household_expenses.current_household_ids() AS current_household_ids))` | — |
+| `admins delete household allowlist` | DELETE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | — |
 
 ### `expenses`
 
@@ -138,6 +141,15 @@
 | `members update templates` | UPDATE | authenticated | PERMISSIVE | `household_expenses.is_household_member(household_id)` | `household_expenses.is_household_member(household_id)` |
 | `members delete templates` | DELETE | authenticated | PERMISSIVE | `household_expenses.is_household_member(household_id)` | — |
 
+### `app_settings`
+
+| Policy | Command | Roles | Action | USING | WITH CHECK |
+|--------|---------|-------|--------|-------|------------|
+| `members read settings` | SELECT | authenticated | PERMISSIVE | `household_expenses.is_household_member(household_id)` | — |
+| `admins insert settings` | INSERT | authenticated | PERMISSIVE | — | `household_expenses.is_household_admin(household_id)` |
+| `admins update settings` | UPDATE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | `household_expenses.is_household_admin(household_id)` |
+| `admins delete settings` | DELETE | authenticated | PERMISSIVE | `household_expenses.is_household_admin(household_id)` | — |
+
 ### `recurring_mandates`
 
 | Policy | Command | Roles | Action | USING | WITH CHECK |
@@ -149,11 +161,4 @@
 | Policy | Command | Roles | Action | USING | WITH CHECK |
 |--------|---------|-------|--------|-------|------------|
 | `members manage budgets` | ALL | authenticated | PERMISSIVE | `household_expenses.is_household_member(household_id)` | `household_expenses.is_household_member(household_id)` |
-
-### `app_settings`
-
-| Policy | Command | Roles | Action | USING | WITH CHECK |
-|--------|---------|-------|--------|-------|------------|
-| `members read settings` | SELECT | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM household_expenses.current_household_ids() current_household_ids(current_household_ids)))` | — |
-| `members write settings` | ALL | authenticated | PERMISSIVE | `(EXISTS ( SELECT 1    FROM household_expenses.current_household_ids() current_household_ids(current_household_ids)))` | `(EXISTS ( SELECT 1    FROM household_expenses.current_household_ids() current_household_ids(current_household_ids)))` |
 
