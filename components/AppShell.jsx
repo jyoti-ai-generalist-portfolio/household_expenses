@@ -11,6 +11,7 @@ import {
   PiggyBank,
   Landmark,
   Sparkles,
+  HelpCircle,
   MoreHorizontal,
   UserCircle,
   Wallet,
@@ -20,7 +21,7 @@ import { Button, Skeleton, Modal } from '@/components/ui';
 import { ChatProvider } from '@/components/chat/ChatProvider';
 import ChatLauncher from '@/components/chat/ChatLauncher';
 
-const ICONS = { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles };
+const ICONS = { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles ,HelpCircle };
 const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 

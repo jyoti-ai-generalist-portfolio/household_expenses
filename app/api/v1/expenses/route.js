@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/authGuard';
 import { validateExpense } from '@/lib/validateExpense';
+import { getSettings } from '@/lib/routeContext';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,12 +44,17 @@ export async function POST(request) {
   const body = await request.json().catch(() => null);
   if (!body) return NextResponse.json({ error: 'Send a JSON body.' }, { status: 400 });
 
-  const { data: settings } = await supabase
-    .from('app_settings')
-    .select('categories, properties, payment_modes, family_members')
-    .eq('id', 1)
-    .maybeSingle();
 
+  // Household settings (custom lists merged over static defaults).
+  let settings;
+  try {
+   settings = await getSettings(supabase, member.household_id);
+  } catch (e) {
+    console.error('settings load failed:', e);
+    return NextResponse.json({ error: 'Could not load household settings.' }, { status: 500 });
+  }
+
+  
 
   const rawDate = String(body.expense_date ?? body.date ?? '').trim();
   const dmy = rawDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
@@ -67,7 +73,7 @@ export async function POST(request) {
       { status: 422 }
     );
   }
-  
+
   const { data, error } = await supabase
     .from('expenses')
     .insert({ ...value, household_id: member.household_id, source_type: 'manual', created_by: user.id })

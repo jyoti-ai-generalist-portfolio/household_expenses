@@ -8,12 +8,13 @@ import PageHeader from '@/components/PageHeader';
 import ExpenseList from '@/components/ExpenseList';
 import { useSession } from '@/components/AppShell';
 import { formatINR } from '@/lib/masterData';
-import { buildBudgetVsActual, round2 } from '@/lib/budgetEngine';
+import { round2 } from '@/lib/budgetEngine';
 
 export default function DashboardPage() {
   const session = useSession();
   const [rows, setRows] = useState(null);
-  const [yearExpenses, setYearExpenses] = useState([]);
+  // undefined = still loading, null = failed to load, number = full-month total from the server
+  const [monthTotal, setMonthTotal] = useState(undefined);
   const [budgetData, setBudgetData] = useState(null);
 
   const currentYear = new Date().getFullYear();
@@ -22,20 +23,32 @@ export default function DashboardPage() {
   useEffect(() => {
     let active = true;
 
-    fetch('/api/v1/expenses?limit=25', { cache: 'no-store' })
+    // Latest expenses list only (no totals are computed from this).
+    fetch('/api/v1/expenses?limit=5', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { expenses: [] }))
       .then((b) => {
         if (!active) return;
-        const list = Array.isArray(b.expenses) ? b.expenses : [];
-        setRows(list.slice(0, 5));
-        setYearExpenses(list.filter((e) => typeof e.expense_date === 'string' && e.expense_date.startsWith(`${currentYear}-`)));
+        setRows(Array.isArray(b.expenses) ? b.expenses.slice(0, 5) : []);
       })
       .catch(() => {
         if (!active) return;
         setRows([]);
-        setYearExpenses([]);
       });
 
+    // Full-month total computed on the server across ALL records for the month.
+    fetch(`/api/v1/expenses/summary?month=${currentMonthPrefix}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (!active) return;
+        const n = Number(s?.total_inr);
+        setMonthTotal(s && Number.isFinite(n) ? n : null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setMonthTotal(null);
+      });
+
+    // Budget and YTD actuals are already computed server-side from the full year.
     fetch(`/api/v1/budgets?year=${currentYear}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((b) => {
@@ -50,35 +63,20 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [currentYear]);
+  }, [currentYear, currentMonthPrefix]);
 
   const kpis = useMemo(() => {
-    const monthSpend = round2(
-      yearExpenses
-        .filter((e) => typeof e.expense_date === 'string' && e.expense_date.startsWith(currentMonthPrefix))
-        .reduce((sum, e) => sum + (Number(e.amount_inr) || 0), 0)
-    );
-
-    const budgetRows = Array.isArray(budgetData?.rows) ? budgetData.rows : [];
-    const engineSummary = buildBudgetVsActual({
-      budgetRows,
-      expenses: yearExpenses,
-      year: currentYear,
-    });
-
-    const annualBudget = budgetData?.totals?.annual_budget_inr ?? engineSummary.totals.annual_budget_inr;
-    const ytdActual = budgetData?.totals?.actual_inr ?? engineSummary.totals.actual_inr;
-    const utilPct =
-      annualBudget > 0 ? round2((ytdActual / annualBudget) * 100) : null;
+    const annualBudget = budgetData?.totals?.annual_budget_inr ?? 0;
+    const ytdActual = budgetData?.totals?.actual_inr ?? 0;
+    const utilPct = annualBudget > 0 ? round2((ytdActual / annualBudget) * 100) : null;
 
     return {
-      monthSpend,
       annualBudget,
       ytdActual,
       utilPct,
       hasBudget: Boolean(budgetData?.has_budget || annualBudget > 0),
     };
-  }, [budgetData, currentMonthPrefix, currentYear, yearExpenses]);
+  }, [budgetData]);
 
   const name = session?.member?.display_name;
 
@@ -103,14 +101,20 @@ export default function DashboardPage() {
         <div className="pl-stat">
           <div className="pl-stat-label">This month logged ({currentMonthPrefix})</div>
           <div className="pl-stat-value amount">
-            {rows === null ? <Skeleton h={24} w="70%" /> : formatINR(kpis.monthSpend)}
+            {monthTotal === undefined ? (
+              <Skeleton h={24} w="70%" />
+            ) : monthTotal === null ? (
+              <span className="muted small">Unavailable</span>
+            ) : (
+              formatINR(monthTotal)
+            )}
           </div>
         </div>
 
         <div className="pl-stat">
           <div className="pl-stat-label">{currentYear} YTD vs. Budget</div>
           <div className="pl-stat-value">
-            {rows === null ? (
+            {budgetData === null && rows === null ? (
               <Skeleton h={24} w="70%" />
             ) : kpis.hasBudget ? (
               <>

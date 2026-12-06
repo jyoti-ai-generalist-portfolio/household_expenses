@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/authGuard';
 import { validateExpense } from '@/lib/validateExpense';
+import { getSettings } from '@/lib/routeContext';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,16 +27,27 @@ export async function POST(request) {
   const body = await request.json().catch(() => null);
   if (!body?.template_id) return NextResponse.json({ error: 'Choose a quick-add preset.' }, { status: 400 });
 
-  const [{ data: t, error: tErr }, { data: settings }] = await Promise.all([
-    supabase
-      .from('quick_add_templates').select('*')
-      .eq('id', body.template_id).eq('household_id', member.household_id).eq('is_active', true).maybeSingle(),
-    supabase
-      .from('app_settings')
-      .select('categories, properties, payment_modes, family_members')
-      .eq('id', 1)
-      .maybeSingle(),
+  /*
+  const [{ data: t, error: tErr }, settings] = await Promise.all([
+  supabase
+    .from('quick_add_templates').select('*')
+    .eq('id', body.template_id).eq('household_id', member.household_id).eq('is_active', true).maybeSingle(),
+  getSettings(supabase, member.household_id).catch((e) => {
+    console.error('settings load failed:', e);
+    return null;
+  }),
+]);*/
+  const [{ data: t, error: tErr }, settings] = await Promise.all([
+  supabase
+    .from('quick_add_templates').select('*')
+    .eq('id', body.template_id).eq('household_id', member.household_id).eq('is_active', true).maybeSingle(),
+  getSettings(supabase, member.household_id).catch((e) => {
+    console.error('settings load failed:', e);
+    return null;
+  }),
   ]);
+  if (!settings) return NextResponse.json({ error: 'Could not load household settings.' }, { status: 500 });
+  
 
   if (tErr) return NextResponse.json({ error: 'Could not load the preset.' }, { status: 500 });
   if (!t) return NextResponse.json({ error: 'Preset not found.' }, { status: 404 });

@@ -52,8 +52,18 @@ export async function POST(req) {
   const body = await req.json().catch(() => null);
   if (!body) return json({ error: 'Invalid JSON' }, 400);
 
-  const settings = await getSettings(supabase);
+  //const settings = await getSettings(supabase, householdId );
+    // Household settings (custom lists merged over static defaults).
+    let settings;
+  try {
+    settings = await getSettings(supabase, householdId);
+  } catch (e) {
+    console.error('settings load failed:', e);
+    return json({ error: 'Could not load household settings.' }, 500);
+  }
+
   const v = validateMandate(body, settings);
+  
   if (!v.ok) return json({ error: 'Please fix the highlighted fields.', fields: v.errors }, 400);
 
   const { data, error } = await supabase
@@ -90,7 +100,15 @@ export async function PATCH(req) {
     if (!existing.end_date || existing.end_date > today) merged.end_date = today < existing.start_date ? existing.start_date : today;
   }
 
-  const settings = await getSettings(supabase);
+     // Household settings (custom lists merged over static defaults).
+   let settings;
+  try {
+    settings = await getSettings(supabase, householdId);
+  } catch (e) {
+    console.error('settings load failed:', e);
+    return json({ error: 'Could not load household settings.' }, 500);
+  }
+
   const v = validateMandate(merged, settings);
   if (!v.ok) return json({ error: 'Please fix the highlighted fields.', fields: v.errors }, 400);
 

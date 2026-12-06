@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { requireMember } from '@/lib/authGuard';
 import { validateExpense } from '@/lib/validateExpense';
+import { getSettings } from '@/lib/routeContext';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -73,11 +74,15 @@ export async function POST(request, { params }) {
   }
 
   // 3. Load settings and validate expense fields using existing `validateExpense`
-  const { data: settings } = await supabase
-    .from('app_settings')
-    .select('categories, properties, payment_modes, family_members')
-    .eq('id', 1)
-    .maybeSingle();
+ 
+
+    let settings;
+    try {
+      settings = await getSettings(supabase, member.household_id);
+    } catch (e) {
+     console.error('settings load failed:', e);
+      return NextResponse.json({ error: 'Could not load household settings.' }, { status: 500 });
+    }
 
   const candidate = {
     expense_date: expenseDate,
