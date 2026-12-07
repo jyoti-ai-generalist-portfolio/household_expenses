@@ -6,7 +6,7 @@
   },
   "categories": {
     "Housing & Utilities": [
-      "Rent & Club Fees (BLR)",
+      "Rent & Club Fees",
       "Society Maintenance",
       "Property Tax",
       "Electricity",
@@ -57,7 +57,6 @@
       "Vacations & Leisure"
     ],
     "Family & Gifting": [
-      "Amma Monthly Allowance",
       "Gifts & Festivals",
       "Temple & Charitable Donations"
     ],
@@ -75,34 +74,22 @@
     ]
   },
   "properties": [
-    "Pune/S13",
-    "Pune/P18",
-    "Mumbai/602Seawoods",
-    "Mumbai/202BalajiAanchal",
-    "Bangalore/J402BMP",
     "General / Travel"
   ],
   "paymentModes": [
-    "Jyoti - Gpay",
-    "Rishi - Gpay",
-    "Jyoti CC (Axis 7887)",
-    "Jyoti ICICI CC",
-    "Rishi CC",
+    "Gpay",
     "Bank Transfer / NEFT",
     "Amazon Pay Wallet",
     "Cash"
   ],
   "familyMembers": [
     "Household / Common",
-    "Jyoti",
-    "Rishi",
-    "Janu",
-    "Amma",
-    "Appa"
-  ],
+    "ABC",
+    "DEF"
+   ],
   "defaults": {
-    "payment_mode": "Jyoti - Gpay",
+    "payment_mode": "Gpay",
     "paid_for": "Household / Common",
-    "property_location": "Bangalore/J402BMP"
+    "property_location": "General/Travel"
   }
 }
