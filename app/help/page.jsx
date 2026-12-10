@@ -3,16 +3,10 @@
 // app/help/page.jsx
 // In-app Help / FAQ. Content comes from config/helpContent.js.
 
-import { createContext, useContext, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { HELP_SECTIONS, SUPPORT_CONTACT } from '@/config/helpContent';
-import * as AppShellModule from '@/components/AppShell';
+import { useSession } from '@/components/AppShell';
 import styles from './help.module.css';
-
-// AppShell exposes SessionContext. If it is not exported under that name in
-// your build, this falls back to an empty context and the admin section is
-// shown to everyone with an "Admin only" badge (nothing breaks).
-const FallbackSessionContext = createContext(null);
-const SessionContext = AppShellModule.SessionContext || FallbackSessionContext;
 
 function textOf(item) {
   return [item.q, ...(item.a || []), ...(item.steps || []), item.tip || ''].join(' ').toLowerCase();
@@ -47,7 +41,7 @@ function FaqItem({ item, forceOpen }) {
 }
 
 export default function HelpPage() {
-  const session = useContext(SessionContext);
+  const session = useSession();
   const role = session?.member?.role ?? session?.role ?? null;
   const roleKnown = role === 'admin' || role === 'member';
   const isAdmin = role === 'admin';

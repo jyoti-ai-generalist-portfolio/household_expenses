@@ -116,18 +116,18 @@ BEGIN
      payment_mode, paid_for, property_location, start_date, end_date, status, auto_capture)
   VALUES
     (hh,'Netflix','subscription','Subscriptions & Financial','OTT & Digital Subscriptions','Monthly',199,
-     'Jyoti CC (Axis 7887)','Household / Common','General / Travel','2026-01-02',NULL,'Active',true),
+     'Credit Card','Household / Common','General / Travel','2026-01-02',NULL,'Active',true),
     (hh,'Spotify Duo / Individual','subscription','Subscriptions & Financial','OTT & Digital Subscriptions','Monthly',149,
-     'Jyoti - Gpay','Household / Common','General / Travel','2026-01-02',NULL,'Active',true),
+     'Gpay','Household / Common','General / Travel','2026-01-02',NULL,'Active',true),
     (hh,'Moneycontrol Pro','subscription','Subscriptions & Financial','OTT & Digital Subscriptions','Monthly',79,
-     'Jyoti - Gpay','Household / Common','General / Travel','2026-03-09',NULL,'Active',true),
+     'Gpay','Household / Common','General / Travel','2026-03-09',NULL,'Active',true),
     (hh,'Amazon Prime','subscription','Subscriptions & Financial','OTT & Digital Subscriptions','Annual',1499,
-     'Jyoti CC (Axis 7887)','Household / Common','General / Travel','2026-10-04','2027-10-03','Active',true),
+     'Credit Card','Household / Common','General / Travel','2026-10-04','2027-10-03','Active',true),
     (hh,'Furlenco Washing Machine (S13)','rental','Subscriptions & Financial','Appliance Rentals (Furlenco)','Monthly',972,
-     'Jyoti CC (Axis 7887)','Household / Common','Pune/S13','2026-08-19',NULL,'Active',true),
+     'Credit Card','Household / Common','Pune/S13','2026-08-19',NULL,'Active',true),
     (hh,'HealthifyMe Plan (12M EMI)','emi','Subscriptions & Financial','Fitness & Wellness EMIs','Monthly',1890,
-     'Jyoti CC (Axis 7887)','Jyoti','General / Travel','2026-01-04','2026-12-04','Completed',false),
+     'Credit Card','Jyoti','General / Travel','2026-01-04','2026-12-04','Completed',false),
     (hh,'Jyoti Mobile Phone – Flipkart','emi','Shopping & Lifestyle','Electronics & Gadgets','Monthly',4642.82,
-     'Jyoti ICICI CC','Jyoti','General / Travel','2026-11-02','2027-10-02','Active',false)
+     'Credit Card','Jyoti','General / Travel','2026-11-02','2027-10-02','Active',false)
   ON CONFLICT (household_id, service_name) DO NOTHING;
 END $$;

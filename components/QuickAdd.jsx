@@ -25,7 +25,7 @@ export default function QuickAdd({ templates, loading, onLog }) {
   const submitAsk = (e) => { e.preventDefault(); if (!Number(amount) > 0) return setErr('Enter an amount greater than ₹0.'); log(ask, Number(amount)); };
 
   if (loading) return <div className="qa-row">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} h={64} w={132} />)}</div>;
-  if (!templates.length) return <p className="muted">No quick-add presets yet. Run <code>seed_quick_add_templates</code> for your household to add the common ones.</p>;
+  if (!templates.length) return <p className="muted">No quick-add presets yet. Run <code>SELECT household_expenses.seed_quick_add_templates('household_id');</code> for your household to add the common ones.</p>;
 
   return (
     <>
