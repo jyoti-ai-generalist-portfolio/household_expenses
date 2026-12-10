@@ -24,3 +24,8 @@ Thumbs.db
 
 .github/workflows/staging.yaml
 config/household.config.json
+*.xlsx
+.env.prod
+.vercel
+.env*
+scripts/readme.md

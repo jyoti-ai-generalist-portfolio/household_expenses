@@ -314,6 +314,37 @@ export const HELP_SECTIONS = [
       },
     ],
   },
+    {
+    id: 'yearly-upload',
+    title: 'Yearly Expense Upload',
+    adminOnly: true,
+    items: [
+      {
+        id: 'yearly-upload-steps',
+        q: 'How do I bulk-import a yearly Excel expense sheet?',
+        a: [
+          'Admins can import historical or yearly expense ledgers from an Excel workbook (.xlsx or .xls) in one step. The uploader validates categories, payment modes, and family members against your Household Settings and automatically nets out refund rows before inserting.',
+        ],
+        steps: [
+          'Open Yearly Expense Upload (One time) from the left sidebar (or More menu on mobile).',
+          'Click Choose File and select your Excel workbook.',
+          'Click 1. Clean & Preview Workbook to validate rows and review the Refund Netting Audit and Cleaned Rows tabs.',
+          'Optional: Click Download Cleaned Excel to save a copy of the cleaned net rows for your records.',
+          'Leave "Allow importing rows that match existing database entries" unchecked to skip duplicates, then click 2. Accept & Insert Net Rows to save the entries to Daily Expenses.',
+        ],
+        tip: 'Tip: Ensure your Excel values for Category, Sub-Category, Payment Mode, Paid For, and Property Location match your configured values in Account & Admin settings before running the preview.',
+      },
+      {
+        id: 'yearly-upload-refunds',
+        q: 'How are refund rows handled during Yearly Expense Upload?',
+        a: [
+          'Negative or refund entries are automatically matched against their corresponding expense rows and deducted before import so your net totals stay accurate.',
+          'You can inspect every matched deduction—including the original amount, deducted refund amount, and final net amount—in the Refund Netting Audit tab before confirming the insert.',
+        ],
+      },
+    ],
+  },
+
 
   {
     id: 'admin',
