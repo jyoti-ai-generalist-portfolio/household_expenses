@@ -15,13 +15,14 @@ import {
   MoreHorizontal,
   UserCircle,
   Wallet,
+  Upload,
 } from 'lucide-react';
 import { NAV_ITEMS } from '@/lib/masterData';
 import { Button, Skeleton, Modal } from '@/components/ui';
 import { ChatProvider } from '@/components/chat/ChatProvider';
 import ChatLauncher from '@/components/chat/ChatLauncher';
 
-const ICONS = { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles ,HelpCircle };
+const ICONS = { LayoutDashboard, Receipt, Repeat, PiggyBank, Landmark, Sparkles ,HelpCircle,Upload,MoreHorizontal,UserCircle,Wallet};
 const SessionContext = createContext(null);
 export const useSession = () => useContext(SessionContext);
 
@@ -210,11 +211,12 @@ export default function AppShell({ children }) {
   if (state.status === 'signed-out') return <SignIn notice={state.notice} />;
   if (state.status === 'blocked') return <Blocked email={state.email} onSignOut={signOut} />;
 
-  const bottom = NAV_ITEMS.filter((n) => n.mobile === 'bottom');
-  const more = NAV_ITEMS.filter((n) => n.mobile === 'more');
+   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || state.isAdmin);
+  const bottom = visibleNavItems.filter((n) => n.mobile === 'bottom');
+  const more = visibleNavItems.filter((n) => n.mobile === 'more');
   const moreActive =
     more.some((n) => isActive(pathname, n.href)) || pathname.startsWith('/account');
-  const current = NAV_ITEMS.find((n) => isActive(pathname, n.href));
+  const current = visibleNavItems.find((n) => isActive(pathname, n.href));
 
   return (
     <SettingsProvider>
@@ -227,7 +229,7 @@ export default function AppShell({ children }) {
                 <span className="brand-text">Household Ledger</span>
               </div>
               <nav>
-                {NAV_ITEMS.map(({ key, label, href, icon }) => {
+                {visibleNavItems.map(({ key, label, href, icon }) => {
                   const Icon = ICONS[icon];
                   return (
                     <Link
