@@ -75,4 +75,8 @@ export async function GET(request) {
     console.error('Control-Plane keep-alive cron failed:', err);
     return NextResponse.json({ ok: false, error: 'Keep-alive ping failed' }, { status: 500 });
   }
+
+  
 }
+// Add this single line at the bottom of the file:
+export const POST = GET;

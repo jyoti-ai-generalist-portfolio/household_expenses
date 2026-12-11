@@ -6,10 +6,15 @@
       "production": true
     }
   },
-  "crons": [
-    {
+  {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "supabase-keepalive": {
+      "schedule": "0 6 */4 * *",
       "path": "/api/cron/keepalive",
-      "schedule": "0 6 */4 * *"
+      "requestMethod": "GET"
     }
-  ]
+  }
+}
+
 }
